@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'api.dart';
+import 'discussion.dart';
 import 'rides.dart';
 import 'route_map.dart';
 import 'widgets.dart';
@@ -484,6 +485,21 @@ class _RouteDetailsScreenState extends State<RouteDetailsScreen> {
           Wrap(
             spacing: 12,
             children: [
+              if (route['visibility'] == 'Public')
+                TextButton.icon(
+                  icon: const Icon(Icons.forum_outlined),
+                  label: const Text('Discussion'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => DiscussionScreen(
+                        widget.api,
+                        widget.riderId,
+                        'route',
+                        widget.id,
+                      ),
+                    ),
+                  ),
+                ),
               TextButton.icon(
                 icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
                 onPressed: busy

@@ -28,9 +28,9 @@ Each checkbox names the corresponding item from the [RS2 submission](motobuddy.b
 - [x] **Mobilna 3 — Interaktivno planiranje ruta (p. 10)** — Build an interactive OpenStreetMap route planner for start, destination, and optional waypoints.
 - [x] **Mobilna 4 — Pretraga i ocjenjivanje ruta (pp. 10–11)** — Build route search, map details, favorites, and rating and review screens.
 - [x] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** and **Mobilna 6 — Pridruživanje grupnoj vožnji (pp. 11–12)** — Build ride discovery, scheduling, registration, and organizer controls.
-- [ ] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Add a home feed for new routes, upcoming rides, and activity from followed riders.
-- [ ] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** and **Mobilna 7 — Komunikacija (p. 12)** — Let riders follow and block accounts and comment or react on public content.
-- [ ] **Mobilna 7 — Komunikacija (p. 12)** — Add direct messages and group chats for ride organizers and accepted participants. Apply blocking, membership, and moderation rules to access.
+- [x] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Add a home feed for new routes, upcoming rides, and activity from followed riders.
+- [x] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** and **Mobilna 7 — Komunikacija (p. 12)** — Let riders follow and block accounts and comment or react on public content.
+- [x] **Mobilna 7 — Komunikacija (p. 12)** — Add direct messages and group chats for ride organizers and accepted participants. Apply blocking, membership, and moderation rules to access, and let riders report inappropriate messages.
 
 ### 3. Flutter administration, moderation, and support
 
@@ -82,7 +82,7 @@ export Jwt__Key="$(openssl rand -hex 32)"
 dotnet run --project src/Motobuddy.WebAPI
 ```
 
-The local database is created beside the API project. For schema changes during development, use a fresh SQLite database file or run the SQL Server stack with migrations.
+The local database is created beside the API project. Existing Phase 1 SQLite databases gain the new community tables on startup and retain their accounts, routes, and rides.
 
 In Swagger, register a rider and call the login endpoint. Paste the returned `accessToken` into **Authorize**. Use the seeded categories to plan and save a route, then create a ride. A second rider can request a spot or join directly, depending on the ride's approval mode.
 
@@ -101,6 +101,10 @@ Open [localhost:5173](http://localhost:5173) and create a rider account. The app
 
 Use **Routes** to find routes or tap the map to plan one. Use **Rides** to schedule a ride or request a spot. Sign in with a second account to test the organizer and participant actions separately. The **Profile** screen lists your routes, favorites, and rides. Open the bell icon to view ride notifications.
 
+Use **Home** to see recent public routes, upcoming rides, and posts from people you follow. Open **Find riders** to follow someone or start a direct conversation. **Messages** shows your direct conversations. Open **Discussion** from a public route or ride to comment or react. An organizer or accepted participant can open **Ride chat** from the ride details.
+
+Blocking removes follows in both directions and hides direct messages and the other rider's content. Unblocking restores access to their available content and message history. Follows can be added again manually. Only organizers and currently accepted participants can view ride chat. Messages stay in the ride's history after a rider leaves, subject to blocking and moderation. The flag on a received message submits a report for moderation.
+
 ## Verify the core
 
 ```bash
@@ -108,4 +112,4 @@ dotnet build
 python3 tests/core_smoke.py
 ```
 
-The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, and concurrent requests for the final seat.
+The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation.

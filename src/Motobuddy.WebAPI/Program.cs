@@ -45,6 +45,7 @@ builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<RouteService>();
 builder.Services.AddScoped<RideService>();
+builder.Services.AddScoped<CommunityService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddHttpClient<OsrmRoutingService>(client =>
@@ -146,7 +147,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<MotobuddyDbContext>();
     if (databaseProvider == "Sqlite")
-        await db.Database.EnsureCreatedAsync();
+        await DevelopmentDatabase.InitializeSqliteAsync(db, CancellationToken.None);
     else
         await db.Database.MigrateAsync();
 

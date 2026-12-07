@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'community.dart';
+import 'messages.dart';
 import 'rides.dart';
 import 'routes.dart';
 import 'widgets.dart';
@@ -44,7 +46,9 @@ class _MotobuddyState extends State<Motobuddy> {
           )
         : Scaffold(
             appBar: AppBar(
-              title: Text(['Routes', 'Group rides', 'Profile'][tab]),
+              title: Text(
+                ['Home', 'Routes', 'Group rides', 'Messages', 'Profile'][tab],
+              ),
               actions: [
                 Builder(
                   builder: (context) => IconButton(
@@ -64,8 +68,10 @@ class _MotobuddyState extends State<Motobuddy> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 950),
                 child: switch (tab) {
-                  0 => RoutesView(api, profile!['id'] as int),
-                  1 => RidesView(api, profile!['id'] as int),
+                  0 => CommunityHome(api, profile!['id'] as int),
+                  1 => RoutesView(api, profile!['id'] as int),
+                  2 => RidesView(api, profile!['id'] as int),
+                  3 => MessagesScreen(api, profile!['id'] as int),
                   _ => ProfileView(
                     api,
                     profile!,
@@ -83,12 +89,20 @@ class _MotobuddyState extends State<Motobuddy> {
               onDestinationSelected: (index) => setState(() => tab = index),
               destinations: const [
                 NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  label: 'Home',
+                ),
+                NavigationDestination(
                   icon: Icon(Icons.route_outlined),
                   label: 'Routes',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.groups_outlined),
                   label: 'Rides',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline),
+                  label: 'Messages',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.person_outline),
@@ -309,6 +323,15 @@ class _ProfileViewState extends State<ProfileView> {
                   appBar: AppBar(title: const Text('My rides')),
                   body: RideEntries(widget.api, riderId, 'rides/mine'),
                 ),
+              ),
+            ),
+          ),
+          ListTile(
+            title: const Text('Blocked riders'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => BlockedRidersScreen(widget.api),
               ),
             ),
           ),

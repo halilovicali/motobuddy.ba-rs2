@@ -12,18 +12,18 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
     public Task<PageResult<RideSummary>> UpcomingAsync(int riderId, PageQuery page, CancellationToken ct) =>
-        AvailableRides().Where(x => x.Status == RideStatus.Scheduled && x.StartsAt > Now)
+        db.VisibleRides(riderId).AsNoTracking().Where(x => x.Status == RideStatus.Scheduled && x.StartsAt > Now)
             .OrderBy(x => x.StartsAt).ThenBy(x => x.Id)
             .Select(SummaryFor(riderId)).ToPageAsync(page, ct);
 
     public Task<PageResult<RideSummary>> MyRidesAsync(int riderId, PageQuery page, CancellationToken ct) =>
-        AvailableRides().Where(x => x.OrganizerId == riderId || x.Participants.Any(p => p.RiderId == riderId))
+        db.VisibleRides(riderId).AsNoTracking().Where(x => x.OrganizerId == riderId || x.Participants.Any(p => p.RiderId == riderId))
             .OrderByDescending(x => x.StartsAt).ThenBy(x => x.Id)
             .Select(SummaryFor(riderId)).ToPageAsync(page, ct);
 
     public async Task<RideDetails> GetAsync(int rideId, int riderId, CancellationToken ct)
     {
-        var rides = AvailableRides().Where(x => x.Id == rideId);
+        var rides = db.VisibleRides(riderId).AsNoTracking().Where(x => x.Id == rideId);
         var ride = await rides.Select(SummaryFor(riderId)).SingleOrDefaultAsync(ct)
             ?? throw ServiceException.Missing("Ride not found.");
         var participation = await db.Participations.AsNoTracking()
@@ -34,7 +34,7 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
 
     public async Task<PlannedPath> GetRoutePathAsync(int rideId, int riderId, CancellationToken ct)
     {
-        var path = await AvailableRides().Where(x => x.Id == rideId
+        var path = await db.VisibleRides(riderId).AsNoTracking().Where(x => x.Id == rideId
                 && (x.Route.Visibility == RouteVisibility.Public || x.OrganizerId == riderId
                     || x.Participants.Any(p => p.RiderId == riderId && p.Status == ParticipationStatus.Accepted)))
             .Select(x => x.Route.PathJson).SingleOrDefaultAsync(ct)
@@ -49,7 +49,7 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
         if (starts <= now)
             throw ServiceException.Invalid("The ride must start in the future.");
 
-        var route = await db.Routes.VisibleTo(riderId)
+        var route = await db.VisibleRoutes(riderId)
             .SingleOrDefaultAsync(x => x.Id == request.RouteId && x.Author.IsActive, ct)
             ?? throw ServiceException.Missing("Route not found.");
 
@@ -102,7 +102,7 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
 
     public async Task<ParticipationStatus> JoinAsync(int rideId, int riderId, CancellationToken ct)
     {
-        var ride = await TrackedRideAsync(rideId, ct);
+        var ride = await TrackedRideAsync(rideId, riderId, ct);
         var now = Now;
         RequireUpcoming(ride, now);
         if (riderId == ride.OrganizerId)
@@ -127,7 +127,9 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
 
     public async Task WithdrawAsync(int rideId, int riderId, CancellationToken ct)
     {
-        var ride = await TrackedRideAsync(rideId, ct);
+        var ride = await db.Rides.Include(x => x.Participants).SingleOrDefaultAsync(x => x.Id == rideId
+            && x.Participants.Any(p => p.RiderId == riderId), ct)
+            ?? throw ServiceException.Missing("Ride not found.");
         var now = Now;
         RequireUpcoming(ride, now);
         var entry = ride.Participants.SingleOrDefault(x => x.RiderId == riderId && IsRegistered(x))
@@ -141,7 +143,7 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
     public async Task<PageResult<ParticipantResponse>> ParticipantsAsync(
         int rideId, int organizerId, PageQuery page, CancellationToken ct)
     {
-        if (!await AvailableRides().AnyAsync(x => x.Id == rideId && x.OrganizerId == organizerId, ct))
+        if (!await db.VisibleRides(organizerId).AnyAsync(x => x.Id == rideId && x.OrganizerId == organizerId, ct))
             throw ServiceException.Missing("Ride not found.");
 
         return await db.Participations.AsNoTracking().Where(x => x.RideId == rideId)
@@ -178,17 +180,13 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
         await SaveChangeAsync(ride, ct);
     }
 
-    private IQueryable<GroupRide> AvailableRides() =>
-        db.Rides.AsNoTracking().Where(x => !x.Route.IsHidden && x.Route.Author.IsActive && x.Organizer.IsActive);
-
-    private async Task<GroupRide> TrackedRideAsync(int rideId, CancellationToken ct) =>
-        await db.Rides.Include(x => x.Participants).SingleOrDefaultAsync(x => x.Id == rideId
-            && !x.Route.IsHidden && x.Route.Author.IsActive && x.Organizer.IsActive, ct)
+    private async Task<GroupRide> TrackedRideAsync(int rideId, int riderId, CancellationToken ct) =>
+        await db.VisibleRides(riderId).Include(x => x.Participants).SingleOrDefaultAsync(x => x.Id == rideId, ct)
         ?? throw ServiceException.Missing("Ride not found.");
 
     private async Task<GroupRide> OrganizerRideAsync(int rideId, int riderId, CancellationToken ct)
     {
-        var ride = await TrackedRideAsync(rideId, ct);
+        var ride = await TrackedRideAsync(rideId, riderId, ct);
         if (ride.OrganizerId != riderId)
             throw ServiceException.Missing("Ride not found.");
         return ride;

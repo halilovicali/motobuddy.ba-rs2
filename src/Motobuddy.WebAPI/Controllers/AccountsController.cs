@@ -34,5 +34,5 @@ public sealed class AccountsController(AccountService accounts, TokenService tok
         accounts.UpdateAsync(RiderId, request, ct);
 
     [HttpGet("{id:int}")]
-    public Task<RiderSummary> GetRider(int id, CancellationToken ct) => accounts.GetRiderAsync(id, ct);
+    public Task<RiderSummary> GetRider(int id, CancellationToken ct) => accounts.GetRiderAsync(id, RiderId, ct);
 }

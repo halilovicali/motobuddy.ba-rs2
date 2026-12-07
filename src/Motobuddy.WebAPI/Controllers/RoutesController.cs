@@ -10,7 +10,7 @@ public sealed class RoutesController(RouteService routes, OsrmRoutingService rou
 {
     [HttpGet]
     public Task<PageResult<RouteSummary>> Search([FromQuery] RouteSearch filter, CancellationToken ct) =>
-        routes.SearchAsync(filter, ct);
+        routes.SearchAsync(RiderId, filter, ct);
 
     [HttpGet("mine")]
     public Task<PageResult<RouteSummary>> Mine([FromQuery] PageQuery page, CancellationToken ct) =>

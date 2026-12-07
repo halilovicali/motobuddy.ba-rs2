@@ -15,6 +15,13 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
     public DbSet<Participation> Participations => Set<Participation>();
     public DbSet<RiderNotification> Notifications => Set<RiderNotification>();
 
+    public DbSet<RiderFollow> Follows => Set<RiderFollow>();
+    public DbSet<RiderBlock> Blocks => Set<RiderBlock>();
+    public DbSet<CommunityComment> Comments => Set<CommunityComment>();
+    public DbSet<CommunityReaction> Reactions => Set<CommunityReaction>();
+    public DbSet<RiderMessage> Messages => Set<RiderMessage>();
+    public DbSet<MessageReport> MessageReports => Set<MessageReport>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
@@ -66,6 +73,32 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
         var notification = model.Entity<RiderNotification>();
         notification.Property(x => x.Type).HasMaxLength(40);
         notification.HasIndex(x => new { x.RiderId, x.CreatedAt });
+
+        model.Entity<RiderFollow>().HasKey(x => new { x.FollowerId, x.FollowedId });
+        model.Entity<RiderBlock>().HasKey(x => new { x.BlockerId, x.BlockedId });
+
+        const string contentTarget = "([RouteId] IS NULL AND [RideId] IS NOT NULL) OR ([RouteId] IS NOT NULL AND [RideId] IS NULL)";
+        var comment = model.Entity<CommunityComment>();
+        comment.ToTable(table => table.HasCheckConstraint("CK_Comments_Target", contentTarget));
+        comment.Property(x => x.Text).HasMaxLength(1000);
+        comment.HasIndex(x => new { x.RouteId, x.Id });
+        comment.HasIndex(x => new { x.RideId, x.Id });
+
+        var reaction = model.Entity<CommunityReaction>();
+        reaction.ToTable(table => table.HasCheckConstraint("CK_Reactions_Target", contentTarget));
+        reaction.HasIndex(x => new { x.RouteId, x.RiderId }).IsUnique().HasFilter("[RouteId] IS NOT NULL");
+        reaction.HasIndex(x => new { x.RideId, x.RiderId }).IsUnique().HasFilter("[RideId] IS NOT NULL");
+
+        var message = model.Entity<RiderMessage>();
+        message.ToTable(table => table.HasCheckConstraint("CK_Messages_Target",
+            "([RecipientId] IS NULL AND [RideId] IS NOT NULL) OR ([RecipientId] IS NOT NULL AND [RideId] IS NULL)"));
+        message.Property(x => x.Text).HasMaxLength(2000);
+        message.HasIndex(x => new { x.SenderId, x.RecipientId, x.Id });
+        message.HasIndex(x => new { x.RideId, x.Id });
+
+        var report = model.Entity<MessageReport>();
+        report.HasKey(x => new { x.MessageId, x.ReporterId });
+        report.Property(x => x.Reason).HasMaxLength(500);
 
         foreach (var foreignKey in model.Model.GetEntityTypes().SelectMany(x => x.GetForeignKeys()))
             foreignKey.DeleteBehavior = DeleteBehavior.Restrict;

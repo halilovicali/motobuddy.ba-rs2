@@ -47,9 +47,10 @@ public sealed class AccountService(
     public async Task<Profile> ProfileAsync(int riderId, CancellationToken ct) =>
         ToProfile(await FindRiderAsync(riderId, ct));
 
-    public async Task<RiderSummary> GetRiderAsync(int riderId, CancellationToken ct)
+    public async Task<RiderSummary> GetRiderAsync(int riderId, int viewerId, CancellationToken ct)
     {
-        var rider = await FindRiderAsync(riderId, ct);
+        var rider = await db.Riders.AsNoTracking().SingleOrDefaultAsync(x => x.Id == riderId && x.IsActive
+            && !db.BlockedPeers(viewerId).Contains(x.Id), ct) ?? throw ServiceException.Missing("Rider not found.");
         return new(rider.Id, rider.DisplayName, rider.MotorcycleType, rider.Interests);
     }
 

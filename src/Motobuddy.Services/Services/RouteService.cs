@@ -11,13 +11,12 @@ namespace Motobuddy.Services.Services;
 public sealed class RouteService(
     MotobuddyDbContext db, CategoryService categories, OsrmRoutingService routing, TimeProvider clock)
 {
-    public Task<PageResult<RouteSummary>> SearchAsync(RouteSearch filter, CancellationToken ct)
+    public Task<PageResult<RouteSummary>> SearchAsync(int riderId, RouteSearch filter, CancellationToken ct)
     {
         if (filter.MinKm > filter.MaxKm)
             throw ServiceException.Invalid("Minimum distance must be less than or equal to maximum distance.");
 
-        var routes = db.Routes.AsNoTracking().Where(x =>
-            !x.IsHidden && x.Visibility == RouteVisibility.Public && x.Author.IsActive);
+        var routes = db.VisibleRoutes(riderId).AsNoTracking().Where(x => x.Visibility == RouteVisibility.Public);
         if (!string.IsNullOrWhiteSpace(filter.Name))
         {
             var name = filter.Name.Trim().ToUpperInvariant();
@@ -34,22 +33,26 @@ public sealed class RouteService(
         if (filter.MinKm is double min) routes = routes.Where(x => x.DistanceMeters >= min * 1000);
         if (filter.MaxKm is double max) routes = routes.Where(x => x.DistanceMeters <= max * 1000);
         if (filter.MinRating is double rating)
-            routes = routes.Where(x => x.Ratings.Average(y => (double?)y.Stars) >= rating);
-        return ListAsync(routes, filter, ct);
+        {
+            var blocked = db.BlockedPeers(riderId);
+            routes = routes.Where(x => x.Ratings.Where(y => y.Rider.IsActive && !blocked.Contains(y.RiderId))
+                .Average(y => (double?)y.Stars) >= rating);
+        }
+        return ListAsync(routes, riderId, filter, ct);
     }
 
     public Task<PageResult<RouteSummary>> MyRoutesAsync(int riderId, PageQuery page, CancellationToken ct) =>
-        ListAsync(db.Routes.AsNoTracking().VisibleTo(riderId).Where(x => x.AuthorId == riderId), page, ct);
+        ListAsync(db.VisibleRoutes(riderId).AsNoTracking().Where(x => x.AuthorId == riderId), riderId, page, ct);
 
     public Task<PageResult<RouteSummary>> FavoritesAsync(int riderId, PageQuery page, CancellationToken ct) =>
-        ListAsync(db.Routes.AsNoTracking().VisibleTo(riderId)
-            .Where(x => x.Author.IsActive && x.Favorites.Any(y => y.RiderId == riderId)), page, ct);
+        ListAsync(db.VisibleRoutes(riderId).AsNoTracking()
+            .Where(x => x.Author.IsActive && x.Favorites.Any(y => y.RiderId == riderId)), riderId, page, ct);
 
     public async Task<RouteDetails> GetAsync(int routeId, int riderId, CancellationToken ct)
     {
-        var routes = db.Routes.AsNoTracking().VisibleTo(riderId)
+        var routes = db.VisibleRoutes(riderId).AsNoTracking()
             .Where(x => x.Id == routeId && x.Author.IsActive);
-        var summary = await routes.Select(ToSummary).SingleOrDefaultAsync(ct)
+        var summary = await routes.Select(SummaryFor(riderId)).SingleOrDefaultAsync(ct)
             ?? throw ServiceException.Missing("Route not found.");
         var stored = await routes.Select(x => new
         {
@@ -59,9 +62,8 @@ public sealed class RouteService(
         var myRating = await db.Ratings.AsNoTracking()
             .Where(x => x.RouteId == routeId && x.RiderId == riderId)
             .Select(ToRating).SingleOrDefaultAsync(ct);
-        var upcoming = await db.Rides.AsNoTracking()
-            .Where(x => x.RouteId == routeId && !x.Route.IsHidden && x.Organizer.IsActive
-                && x.Status == RideStatus.Scheduled && x.StartsAt > clock.GetUtcNow().UtcDateTime)
+        var upcoming = await db.VisibleRides(riderId).AsNoTracking()
+            .Where(x => x.RouteId == routeId && x.Status == RideStatus.Scheduled && x.StartsAt > clock.GetUtcNow().UtcDateTime)
             .OrderBy(x => x.StartsAt).ThenBy(x => x.Id).Take(20)
             .Select(RideService.SummaryFor(riderId)).ToListAsync(ct);
         return new(summary, stored.Description, ReadPath(stored.PathJson), stored.IsFavorite, myRating, upcoming);
@@ -114,7 +116,8 @@ public sealed class RouteService(
     public async Task<PageResult<RouteRatingResponse>> RatingsAsync(int routeId, int riderId, PageQuery page, CancellationToken ct)
     {
         await RequireVisibleAsync(routeId, riderId, ct);
-        return await db.Ratings.AsNoTracking().Where(x => x.RouteId == routeId)
+        return await db.Ratings.AsNoTracking().Where(x => x.RouteId == routeId
+                && x.Rider.IsActive && !db.BlockedPeers(riderId).Contains(x.RiderId))
             .OrderByDescending(x => x.UpdatedAt).ThenBy(x => x.RiderId)
             .Select(ToRating).ToPageAsync(page, ct);
     }
@@ -169,23 +172,30 @@ public sealed class RouteService(
     }
 
     private async Task<MotorcycleRoute> RequireVisibleAsync(int routeId, int riderId, CancellationToken ct) =>
-        await db.Routes.AsNoTracking().VisibleTo(riderId)
+        await db.VisibleRoutes(riderId).AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == routeId && x.Author.IsActive, ct)
         ?? throw ServiceException.Missing("Route not found.");
 
     internal static PlannedPath ReadPath(string json) => JsonSerializer.Deserialize<PlannedPath>(json)!;
 
-    private static Task<PageResult<RouteSummary>> ListAsync(
-        IQueryable<MotorcycleRoute> routes, PageQuery page, CancellationToken ct) =>
+    private Task<PageResult<RouteSummary>> ListAsync(
+        IQueryable<MotorcycleRoute> routes, int riderId, PageQuery page, CancellationToken ct) =>
         routes.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
-            .Select(ToSummary).ToPageAsync(page, ct);
+            .Select(SummaryFor(riderId)).ToPageAsync(page, ct);
 
-    private static readonly Expression<Func<MotorcycleRoute, RouteSummary>> ToSummary = x => new RouteSummary(
-        x.Id, x.Name, x.Region, x.AuthorId, x.Author.DisplayName, x.Visibility,
-        new CategoryResponse(x.StyleId, x.Style.Kind, x.Style.Name, x.Style.IsActive),
-        new CategoryResponse(x.SurfaceId, x.Surface.Kind, x.Surface.Name, x.Surface.IsActive),
-        new CategoryResponse(x.DifficultyId, x.Difficulty.Kind, x.Difficulty.Name, x.Difficulty.IsActive),
-        x.DistanceMeters, x.DurationSeconds, x.Ratings.Count, x.Ratings.Average(y => (double?)y.Stars), x.CreatedAt);
+    private Expression<Func<MotorcycleRoute, RouteSummary>> SummaryFor(int riderId)
+    {
+        var blocked = db.BlockedPeers(riderId);
+        return x => new RouteSummary(
+            x.Id, x.Name, x.Region, x.AuthorId, x.Author.DisplayName, x.Visibility,
+            new CategoryResponse(x.StyleId, x.Style.Kind, x.Style.Name, x.Style.IsActive),
+            new CategoryResponse(x.SurfaceId, x.Surface.Kind, x.Surface.Name, x.Surface.IsActive),
+            new CategoryResponse(x.DifficultyId, x.Difficulty.Kind, x.Difficulty.Name, x.Difficulty.IsActive),
+            x.DistanceMeters, x.DurationSeconds,
+            x.Ratings.Count(y => y.Rider.IsActive && !blocked.Contains(y.RiderId)),
+            x.Ratings.Where(y => y.Rider.IsActive && !blocked.Contains(y.RiderId)).Average(y => (double?)y.Stars),
+            x.CreatedAt);
+    }
 
     private static readonly Expression<Func<RouteRating, RouteRatingResponse>> ToRating =
         x => new RouteRatingResponse(x.RiderId, x.Rider.DisplayName, x.Stars, x.Review, x.UpdatedAt);

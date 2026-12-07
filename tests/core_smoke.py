@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 from subprocess import Popen
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -51,7 +52,7 @@ class RoutingFixture(BaseHTTPRequestHandler):
         pass
 
 
-def check(base):
+def check(base, database):
     for origin, allowed in (("http://localhost:5173", True), ("https://example.test", False)):
         request = Request(base + "/api/accounts/login", headers={
             "Origin": origin,
@@ -91,7 +92,7 @@ def check(base):
     password = "motobuddy-smoke-password"
     api("GET", "/swagger/v1/swagger.json")
     api("GET", "/api/routes", expect=401)
-    organizer, _ = register("organizer")
+    organizer, organizer_id = register("organizer")
     first, first_id = register("first")
     second, second_id = register("second")
     admin = login("admin@example.test")["accessToken"]
@@ -141,14 +142,23 @@ def check(base):
     assert api("GET", f"/api/rides/{private_ride}", token=first)[1]["ride"]["routeId"] is None
     api("GET", f"/api/rides/{private_ride}/path", token=first, expect=404)
     registration = f"/api/rides/{private_ride}/registration"
+    ride_chat = f"/api/community/conversations/ride/{private_ride}"
+    api("GET", ride_chat, token=first, expect=404)
+    api("POST", ride_chat, {"text": "Private chat"}, first, 404)
     assert api("POST", registration, token=first)[1]["status"] == "Pending"
     api("POST", registration, token=first, expect=409)
+    api("GET", ride_chat, token=first, expect=404)
     api("POST", registration, token=second)
     api("PUT", f"/api/rides/{private_ride}/participants/{first_id}", {"accept": True}, organizer, 204)
     api("PUT", f"/api/rides/{private_ride}/participants/{second_id}", {"accept": True}, organizer, 409)
     api("GET", f"/api/rides/{private_ride}/path", token=first)
+    api("POST", ride_chat, {"text": "I have the route."}, first, 204)
+    assert api("GET", ride_chat, token=organizer)[1]["items"][0]["senderId"] == first_id
     api("GET", f"/api/rides/{private_ride}/path", token=second, expect=404)
     api("DELETE", registration, token=first, expect=204)
+    api("GET", ride_chat, token=first, expect=404)
+    api("POST", ride_chat, {"text": "Withdrawn"}, first, 404)
+    assert api("GET", ride_chat, token=organizer)[1]["total"] == 1
     api("GET", f"/api/rides/{private_ride}/path", token=first, expect=404)
     api("PUT", f"/api/rides/{private_ride}/participants/{second_id}", {"accept": True}, organizer, 204)
     api("PUT", f"/api/rides/{private_ride}", {**ride, "meetingPlace": "Sarajevo centre"}, organizer, 204)
@@ -168,6 +178,83 @@ def check(base):
             return api("POST", f"/api/rides/{open_ride}/registration", token=token, expect=(200, 409))[0]
         assert sorted(pool.map(join, (organizer, second))) == [200, 409]
     assert api("GET", f"/api/rides/{open_ride}", token=first)[1]["ride"]["acceptedCount"] == 1
+
+    community = "/api/community"
+    peer = f"{community}/riders/{organizer_id}"
+    reverse_peer = f"{community}/riders/{second_id}"
+    discussion = f"{community}/content/route/{public_id}"
+    direct = f"{community}/conversations/direct"
+    api("PUT", f"{peer}/follow", token=second, expect=204)
+    api("PUT", f"{reverse_peer}/follow", token=organizer, expect=204)
+    feed = api("GET", f"{community}/feed", token=second)[1]
+    assert [item["id"] for item in feed["newRoutes"]] == [public_id]
+    assert [(item["kind"], item["id"]) for item in feed["following"]] == [("route", public_id)]
+    assert any(item["id"] == open_ride for item in feed["upcomingRides"])
+    assert [item["id"] for item in api("GET", f"{community}/riders?name=first", token=second)[1]["items"]] == [first_id]
+    api("GET", f"{community}/content/route/{private_id}", token=organizer, expect=404)
+    api("PUT", f"{discussion}/reaction", token=second, expect=204)
+    api("PUT", f"{discussion}/reaction", token=second, expect=204)
+    api("POST", f"{discussion}/comments", {"text": "Useful route."}, second, 204)
+    data = api("GET", discussion, token=second)[1]
+    assert data["hasReacted"] and data["reactions"] == 1
+    comment_id = data["comments"]["items"][0]["id"]
+    api("DELETE", f"{discussion}/comments/{comment_id}", token=first, expect=404)
+    api("DELETE", f"{discussion}/comments/{comment_id}", token=second, expect=204)
+    assert api("GET", discussion, token=organizer)[1]["comments"]["total"] == 0
+    ride_discussion = f"{community}/content/ride/{open_ride}"
+    api("POST", f"{ride_discussion}/comments", {"text": "See you there."}, organizer, 204)
+    assert api("GET", ride_discussion, token=second)[1]["comments"]["total"] == 1
+
+    api("POST", f"{direct}/{organizer_id}", {"text": "Hello from the ride."}, second, 204)
+    inbox = api("GET", f"{community}/conversations", token=organizer)[1]
+    assert inbox["items"][0]["riderId"] == second_id
+    message_id = api("GET", f"{direct}/{second_id}", token=organizer)[1]["items"][0]["id"]
+    report = f"{direct}/{second_id}/messages/{message_id}/report"
+    api("POST", report, {"reason": "Inappropriate language"}, first, 404)
+    api("POST", report, {"reason": "Inappropriate language"}, organizer, 204)
+    api("POST", report, {"reason": "Duplicate"}, organizer, 409)
+    api("GET", f"{direct}/{organizer_id}", token=first)
+    assert api("GET", f"{direct}/{organizer_id}", token=first)[1]["total"] == 0
+
+    api("PUT", f"{peer}/block", token=second, expect=204)
+    assert api("GET", f"{community}/blocked", token=second)[1][0]["id"] == organizer_id
+    assert api("GET", f"{community}/conversations", token=organizer)[1]["total"] == 0
+    assert api("GET", f"{community}/feed", token=second)[1]["newRoutes"] == []
+    api("GET", f"/api/routes/{public_id}", token=second, expect=404)
+    api("GET", f"/api/rides/{open_ride}", token=second, expect=404)
+    api("GET", f"{direct}/{second_id}", token=organizer, expect=404)
+    api("POST", f"{direct}/{organizer_id}", {"text": "Blocked"}, second, 404)
+    api("DELETE", f"{peer}/block", token=second, expect=204)
+    assert api("GET", peer, token=second)[1]["isFollowing"] is False
+    assert api("GET", reverse_peer, token=organizer)[1]["isFollowing"] is False
+    assert api("GET", f"{direct}/{second_id}", token=organizer)[1]["total"] == 1
+
+    first_route = api("POST", "/api/routes", route, first, 201)[1]["route"]["id"]
+    shared_ride = api("POST", "/api/rides",
+                      {**ride, "routeId": first_route, "capacity": 2, "approval": "Open"},
+                      first, 201)[1]["ride"]["id"]
+    shared_registration = f"/api/rides/{shared_ride}/registration"
+    shared_chat = f"{community}/conversations/ride/{shared_ride}"
+    api("POST", shared_registration, token=organizer)
+    api("POST", shared_registration, token=second)
+    api("POST", shared_chat, {"text": "Shared ride chat"}, organizer, 204)
+    assert api("GET", shared_chat, token=second)[1]["total"] == 1
+    api("PUT", f"{peer}/block", token=second, expect=204)
+    assert api("GET", shared_chat, token=second)[1]["total"] == 0
+    assert api("GET", shared_chat, token=first)[1]["total"] == 1
+    api("DELETE", f"/api/rides/{shared_ride}/participants/{organizer_id}", token=first, expect=204)
+    api("GET", shared_chat, token=organizer, expect=404)
+
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE Messages SET IsHidden = 1 WHERE Id = ?", (message_id,))
+        db.execute("UPDATE Rides SET IsHidden = 1 WHERE Id = ?", (open_ride,))
+        db.execute("UPDATE Routes SET IsHidden = 1 WHERE Id = ?", (public_id,))
+    api("DELETE", f"{peer}/block", token=second, expect=204)
+    assert api("GET", f"{direct}/{second_id}", token=organizer)[1]["total"] == 0
+    api("GET", ride_discussion, token=second, expect=404)
+    api("GET", discussion, token=second, expect=404)
+    assert [item["id"] for item in api("GET", f"{community}/feed", token=second)[1]["upcomingRides"]] == [shared_ride]
+
 
 
 def main():
@@ -203,7 +290,7 @@ def main():
                         sleep(.1)
                 else:
                     raise RuntimeError("API startup timed out")
-                check(base)
+                check(base, Path(temp) / "smoke.db")
             except Exception:
                 log.seek(0)
                 print(log.read())

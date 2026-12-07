@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'discussion.dart';
+import 'messages.dart';
 import 'route_map.dart';
 import 'widgets.dart';
 
@@ -223,6 +225,41 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                 ),
               ],
             ),
+          Wrap(
+            spacing: 12,
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.forum_outlined),
+                label: const Text('Discussion'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => DiscussionScreen(
+                      widget.api,
+                      widget.riderId,
+                      'ride',
+                      widget.id,
+                    ),
+                  ),
+                ),
+              ),
+              if (own || participation == 'Accepted')
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: const Text('Ride chat'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ConversationScreen(
+                        widget.api,
+                        widget.riderId,
+                        'ride',
+                        widget.id,
+                        ride['title'] as String,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           if (ride['routeId'] != null || participation == 'Accepted') ...[
             if (path == null)
               OutlinedButton(

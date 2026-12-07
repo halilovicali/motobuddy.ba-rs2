@@ -82,6 +82,7 @@ public sealed class GroupRide
     public RidePace Pace { get; set; }
     public int Capacity { get; set; }
     public RideApproval Approval { get; set; }
+    public bool IsHidden { get; set; }
     public RideStatus Status { get; set; } = RideStatus.Scheduled;
     public DateTime CreatedAt { get; set; }
     public Guid Version { get; set; } = Guid.NewGuid();
