@@ -1,1 +1,96 @@
-# motobuddy.ba-rs2
+# motobuddy.ba
+
+motobuddy.ba is an RS2 project for planning motorcycle routes, organizing group rides, and discovering routes and riders. The submission calls for a Flutter rider app, a Flutter desktop administration app, and a shared ASP.NET Core REST API backed by a relational database.
+
+The first phase implements the shared API. The solution follows the reference project's separation between request and response models, services and persistence, and API controllers. It uses .NET 10, EF Core, SQL Server, JWT bearer authentication, and Swagger. Development can also run locally with SQLite.
+
+## Implementation checklist
+
+Each checkbox names the corresponding item from the [RS2 submission](motobuddy.ba-RS2-IB220319-Ali_Halilović.pdf). Page numbers refer to the submission. A feature can appear in more than one phase when the API and app screens are separate tasks.
+
+### 1. Shared API and ride workflow
+
+- [x] **Opis web servisa (p. 16)** — Set up the ASP.NET Core REST API, EF Core, SQL Server migrations, local SQLite, and Swagger.
+- [x] **Mobilna 1 — Korisnički profil (p. 9)** and **Opis web servisa (p. 16)** — Implement rider registration, JWT sign-in, profile editing, and administrator authorization in the API.
+- [x] **Desktop 4 — Kategorije (pp. 5–6)** — Add API management for riding styles, surfaces, and difficulty levels. Keep deactivated categories on existing routes and reject duplicate active names.
+- [x] **Mobilna 3 — Interaktivno planiranje ruta (p. 10)** — Calculate road geometry, distance, and estimated duration from waypoints using OSRM.
+- [x] **Mobilna 3 — Interaktivno planiranje ruta (p. 10)** — Create and edit public and private routes with visibility and ownership checks.
+- [x] **Mobilna 4 — Pretraga i ocjenjivanje ruta (pp. 10–11)** — Search public routes by name, region, category, distance, surface, difficulty, and rating.
+- [x] **Mobilna 4 — Pretraga i ocjenjivanje ruta (pp. 10–11)** — Add API endpoints for route details, favorites, and rider ratings and reviews.
+- [x] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** — Create, edit, and cancel group rides with a route, start time, meeting place, pace, and capacity.
+- [x] **Mobilna 6 — Pridruživanje grupnoj vožnji (pp. 11–12)** — Support open registration, manual approval or rejection, withdrawals, and participant removal. Prevent duplicate registrations and overbooking.
+- [x] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** and **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Add in-app ride notifications and mark-as-read.
+- [ ] **Opis web servisa (p. 16)** — Verify startup and migrations against a live SQL Server instance through Docker Compose.
+
+### 2. Flutter rider app and community
+
+- [ ] **Mobilna 1 — Korisnički profil (p. 9)** — Build mobile registration, sign-in, profile editing, and tabs for routes, favorites, and ride history.
+- [ ] **Mobilna 3 — Interaktivno planiranje ruta (p. 10)** — Build an interactive OpenStreetMap route planner for start, destination, and optional waypoints.
+- [ ] **Mobilna 4 — Pretraga i ocjenjivanje ruta (pp. 10–11)** — Build route search, map details, favorites, and rating and review screens.
+- [ ] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** and **Mobilna 6 — Pridruživanje grupnoj vožnji (pp. 11–12)** — Build ride discovery, scheduling, registration, and organizer controls.
+- [ ] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Add a home feed for new routes, upcoming rides, and activity from followed riders.
+- [ ] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** and **Mobilna 7 — Komunikacija (p. 12)** — Let riders follow and block accounts and comment or react on public content.
+- [ ] **Mobilna 7 — Komunikacija (p. 12)** — Add direct messages and group chats for ride organizers and accepted participants. Apply blocking, membership, and moderation rules to access.
+
+### 3. Flutter administration, moderation, and support
+
+- [ ] **Desktop 1 — Administratorski panel (p. 4)** — Build the desktop dashboard with real metrics, date filters, and links to the underlying records.
+- [ ] **Desktop 2 — Upravljanje korisnicima (pp. 4–5)** — Add user search, account history, suspension and deactivation with reasons, user notifications, and safeguards for administrators.
+- [ ] **Desktop 3 — Upravljanje rutama i vožnjama (p. 5)** — Add route and ride moderation with filters, hide and restore actions, and removal safeguards for routes linked to future rides.
+- [ ] **Desktop 4 — Kategorije (pp. 5–6)** — Build the desktop screens for creating, editing, and deactivating categories.
+- [ ] **Mobilna 8 — Prijave i korisnička podrška (pp. 12–13)** — Let riders report profiles, comments, routes, rides, and messages. Prevent duplicate open reports from the same rider.
+- [ ] **Desktop 8 — Prijave neprikladnog sadržaja i postavke (pp. 7–8)** — Add an admin report queue with duplicate merging, decisions, and an audit trail. Add platform settings.
+- [ ] **Desktop 6 — Korisnička podrška (pp. 6–7)** and **Mobilna 8 — Prijave i korisnička podrška (pp. 12–13)** — Add rider support tickets and admin assignment, priority, replies, internal notes, resolution, and status notifications.
+- [ ] **Desktop 7 — Obavještenja (p. 7)** — Add administrator announcements with audience selection, preview, scheduling, expiration, and history.
+- [ ] **Desktop 5 — Izvještaji i analitika (biznis report) (p. 6)** — Add date-filtered aggregate reports and export for routes, rides, participation, ratings, categories, regions, and user growth.
+
+### 4. Route tools and ride follow-up
+
+- [ ] **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Save route and ride searches and notify riders when newly published items match.
+- [ ] **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Add notification preferences for ride registration, event changes, messages, saved searches, and system announcements.
+- [ ] **Mobilna 12 — GPX uvoz, izvoz i kloniranje ruta (pp. 14–15)** — Add GPX import with preview and visibility confirmation, GPX export, and private clones linked to their source routes.
+- [ ] **Mobilna 13 — Vremenska prognoza i upozorenja o stanju rute (p. 15)** — Show available weather forecasts for upcoming rides.
+- [ ] **Mobilna 13 — Vremenska prognoza i upozorenja o stanju rute (p. 15)** — Let riders submit and report temporary road-condition alerts with expiration dates.
+- [ ] **Mobilna 14 — Evidencija učešća i recenzija nakon vožnje (pp. 15–16)** — Let organizers confirm attendance and allow one verified route review per rider per ride.
+
+### 5. Recommendations and model administration
+
+- [ ] **Sistem preporuke (p. 17)** and **Mobilna 14 — Evidencija učešća i recenzija nakon vožnje (pp. 15–16)** — Train an ML.NET matrix factorization model using route ratings, rider interactions, recommendation feedback, and confirmed attendance.
+- [ ] **Mobilna 9 — Preporučene rute i vožnje (p. 13)** and **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Show personalized route and ride recommendations on the recommendation screen and home feed. Filter by visibility, dismissal, availability, timing, capacity, and ride status.
+- [ ] **Mobilna 10 — Povratna informacija i objašnjenje preporuke (pp. 13–14)** — Show explanations grounded in model data and collect “Not interested” feedback.
+- [ ] **Desktop 9 — Upravljanje i nadzor ML modela preporuke (p. 8)** — Add an admin model dashboard with the active version, last training date, interaction count, and measured evaluation metrics.
+- [ ] **Desktop 9 — Upravljanje i nadzor ML modela preporuke (p. 8)** — Let authorized administrators retrain, inspect evaluation results, and activate validated versions after successful training and metric calculation.
+
+Ride capacity counts accepted participants in addition to the organizer. A ride using its organizer's private route can appear in the upcoming list, while its geometry is accessible through the ride only to the organizer and accepted participants. Public ratings save one editable review per rider and route. Verified post-ride reviews are tracked separately in phase 4.
+
+## Start the core
+
+### SQL Server with Docker Compose
+
+1. Copy `.env.example` to `.env` and set `MOTOBUDDY_SQL_PASSWORD` and `MOTOBUDDY_JWT_KEY`. Use a strong SQL Server password and generate the signing key with `openssl rand -hex 32`.
+2. For road routing, set `MOTOBUDDY_ROUTING_URL` to an OSRM server reachable from the API container, including any provider prefix. The API calls the OSRM `driving` profile with longitude/latitude coordinates and requests full GeoJSON geometry. [OSRM API documentation](https://project-osrm.org/docs/v5.24.0/api/)
+3. To bootstrap the first administrator, set `MOTOBUDDY_ADMIN_EMAIL` and `MOTOBUDDY_ADMIN_PASSWORD` before startup. Public registration creates rider accounts.
+4. Run `docker compose up --build`. The API applies the SQL Server migrations to `IB220319` and serves Swagger at [localhost:5130/swagger](http://localhost:5130/swagger).
+
+### Local development with SQLite
+
+```bash
+export ASPNETCORE_ENVIRONMENT=Development
+export ASPNETCORE_URLS=http://localhost:5130
+export Jwt__Key="$(openssl rand -hex 32)"
+# Set Routing__BaseUrl to your OSRM endpoint to enable route planning.
+dotnet run --project src/Motobuddy.WebAPI
+```
+
+The local database is created beside the API project. For schema changes during development, use a fresh SQLite database file or run the SQL Server stack with migrations.
+
+In Swagger, register a rider and call the login endpoint. Paste the returned `accessToken` into **Authorize**. Use the seeded categories to plan and save a route, then create a ride. A second rider can request a spot or join directly, depending on the ride's approval mode.
+
+## Verify the core
+
+```bash
+dotnet build
+python3 tests/core_smoke.py
+```
+
+The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, and concurrent requests for the final seat.
