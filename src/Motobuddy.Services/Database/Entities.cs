@@ -13,6 +13,7 @@ public sealed class Rider
     public string? Interests { get; set; }
     public UserRole Role { get; set; } = UserRole.Rider;
     public bool IsActive { get; set; } = true;
+    public DateTime? SuspendedUntil { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 
@@ -41,6 +42,7 @@ public sealed class MotorcycleRoute
     public Category Difficulty { get; set; } = null!;
     public RouteVisibility Visibility { get; set; }
     public bool IsHidden { get; set; }
+    public bool IsRemoved { get; set; }
     public required string PathJson { get; set; }
     public double DistanceMeters { get; set; }
     public double DurationSeconds { get; set; }
@@ -83,6 +85,7 @@ public sealed class GroupRide
     public int Capacity { get; set; }
     public RideApproval Approval { get; set; }
     public bool IsHidden { get; set; }
+    public bool IsRemoved { get; set; }
     public RideStatus Status { get; set; } = RideStatus.Scheduled;
     public DateTime CreatedAt { get; set; }
     public Guid Version { get; set; } = Guid.NewGuid();

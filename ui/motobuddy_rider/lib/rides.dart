@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'help.dart';
 import 'discussion.dart';
 import 'messages.dart';
 import 'route_map.dart';
@@ -241,6 +242,11 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                     ),
                   ),
                 ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    reportContent(context, widget.api, 'ride', widget.id),
+                child: const Text('Report ride'),
               ),
               if (own || participation == 'Accepted')
                 FilledButton.tonalIcon(

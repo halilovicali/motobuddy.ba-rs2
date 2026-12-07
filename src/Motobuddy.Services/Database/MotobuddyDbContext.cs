@@ -22,6 +22,14 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
     public DbSet<RiderMessage> Messages => Set<RiderMessage>();
     public DbSet<MessageReport> MessageReports => Set<MessageReport>();
 
+    public DbSet<AdminAudit> Audit => Set<AdminAudit>();
+    public DbSet<ContentReport> ContentReports => Set<ContentReport>();
+    public DbSet<SupportTicket> Tickets => Set<SupportTicket>();
+    public DbSet<SupportReply> TicketReplies => Set<SupportReply>();
+    public DbSet<Announcement> Announcements => Set<Announcement>();
+    public DbSet<AccountNotice> AccountNotices => Set<AccountNotice>();
+    public DbSet<PlatformSetting> Settings => Set<PlatformSetting>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
@@ -99,6 +107,26 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
         var report = model.Entity<MessageReport>();
         report.HasKey(x => new { x.MessageId, x.ReporterId });
         report.Property(x => x.Reason).HasMaxLength(500);
+
+        var audit = model.Entity<AdminAudit>();
+        audit.Property(x => x.Target).HasMaxLength(30);
+        audit.HasIndex(x => new { x.Target, x.TargetId, x.Id });
+
+        var contentReport = model.Entity<ContentReport>();
+        contentReport.Property(x => x.Target).HasMaxLength(30);
+        contentReport.Property(x => x.Status).HasMaxLength(20);
+        contentReport.HasIndex(x => new { x.ReporterId, x.Target, x.TargetId }).IsUnique().HasFilter("[Status] = 'Open'");
+        contentReport.HasIndex(x => new { x.Target, x.TargetId });
+        contentReport.HasOne<Rider>().WithMany().HasForeignKey(x => x.ReporterId);
+
+        var ticket = model.Entity<SupportTicket>();
+        ticket.HasIndex(x => new { x.RiderId, x.CreatedAt });
+        ticket.HasOne<Rider>().WithMany().HasForeignKey(x => x.RiderId);
+        ticket.HasOne<Rider>().WithMany().HasForeignKey(x => x.AdministratorId);
+        model.Entity<SupportReply>().HasOne<SupportTicket>().WithMany().HasForeignKey(x => x.TicketId);
+        model.Entity<AccountNotice>().HasIndex(x => new { x.RiderId, x.CreatedAt });
+        model.Entity<PlatformSetting>().HasKey(x => x.Key);
+        model.Entity<PlatformSetting>().Property(x => x.Key).HasMaxLength(80);
 
         foreach (var foreignKey in model.Model.GetEntityTypes().SelectMany(x => x.GetForeignKeys()))
             foreignKey.DeleteBehavior = DeleteBehavior.Restrict;

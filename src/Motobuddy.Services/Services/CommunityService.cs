@@ -169,11 +169,43 @@ public sealed class CommunityService(MotobuddyDbContext db, TimeProvider clock)
             var messages = await ThreadAsync(riderId, kind, id, ct);
             if (!await messages.AnyAsync(x => x.Id == messageId && x.SenderId != riderId, ct))
                 throw ServiceException.Missing("Message not available.");
-            if (await db.MessageReports.AnyAsync(x => x.MessageId == messageId && x.ReporterId == riderId, ct))
-                throw ServiceException.Conflict("You have already reported this message.");
-            db.MessageReports.Add(new MessageReport { MessageId = messageId, ReporterId = riderId,
-                Reason = request.Reason.Trim(), CreatedAt = Now });
+            await AddReportAsync(riderId, new FileReport("message", messageId, request.Reason, null), ct);
         }, ct);
+
+    public Task FileReportAsync(int riderId, FileReport report, CancellationToken ct) =>
+        WriteAsync(async () =>
+        {
+            switch (report.Target)
+            {
+                case "rider":
+                    await RequirePeerAsync(riderId, report.TargetId, ct);
+                    break;
+                case "route":
+                case "ride":
+                    await RequireContentAsync(riderId, Target.Parse(report.Target, report.TargetId), ct);
+                    break;
+                case "comment":
+                    var comment = await db.Comments.AsNoTracking().SingleOrDefaultAsync(x =>
+                        x.Id == report.TargetId && x.RiderId != riderId && !x.IsHidden && x.Rider.IsActive
+                        && !db.BlockedPeers(riderId).Contains(x.RiderId), ct)
+                        ?? throw ServiceException.Missing("Comment not found.");
+                    await RequireContentAsync(riderId, new Target(comment.RouteId, comment.RideId), ct);
+                    break;
+                default:
+                    throw ServiceException.Invalid("Choose a valid report target. Report messages from their conversation.");
+            }
+            await AddReportAsync(riderId, report, ct);
+        }, ct);
+
+    private async Task AddReportAsync(int riderId, FileReport request, CancellationToken ct)
+    {
+        if (await db.ContentReports.AnyAsync(x => x.ReporterId == riderId && x.Target == request.Target
+            && x.TargetId == request.TargetId && x.Status == "Open", ct))
+            throw ServiceException.Conflict("You already have an open report for this content.");
+        db.ContentReports.Add(new ContentReport { ReporterId = riderId, Target = request.Target,
+            TargetId = request.TargetId, Reason = request.Reason.Trim(), Description = request.Description?.Trim(),
+            CreatedAt = Now });
+    }
 
     private IQueryable<Rider> VisiblePeers(int riderId) =>
         db.Riders.AsNoTracking().Where(x => x.IsActive && x.Id != riderId && !db.BlockedPeers(riderId).Contains(x.Id));

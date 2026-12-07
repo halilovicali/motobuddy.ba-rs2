@@ -19,13 +19,21 @@ public static class DevelopmentDatabase
         var hasCommunitySchema = await db.Database.SqlQueryRaw<int>(
             "SELECT COUNT(*) AS Value FROM pragma_table_info('Rides') WHERE name = 'IsHidden'").SingleAsync(ct);
         if (hasCommunitySchema == 0)
-        {
-            var migration = new RiderCommunity { ActiveProvider = "Microsoft.EntityFrameworkCore.Sqlite" };
-            var generator = db.GetService<IMigrationsSqlGenerator>();
-            var model = db.GetService<IDesignTimeModel>().Model;
-            foreach (var command in generator.Generate(migration.UpOperations, model))
-                await db.Database.ExecuteSqlRawAsync(command.CommandText, ct);
-        }
+            await ApplyAsync(db, new RiderCommunity(), ct);
+
+        var hasAdministration = await db.Database.SqlQueryRaw<int>(
+            "SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'table' AND name = 'ContentReports'").SingleAsync(ct);
+        if (hasAdministration == 0)
+            await ApplyAsync(db, new Administration(), ct);
         await transaction.CommitAsync(ct);
+    }
+
+    private static async Task ApplyAsync(MotobuddyDbContext db, Migration migration, CancellationToken ct)
+    {
+        migration.ActiveProvider = "Microsoft.EntityFrameworkCore.Sqlite";
+        var generator = db.GetService<IMigrationsSqlGenerator>();
+        var model = db.GetService<IDesignTimeModel>().Model;
+        foreach (var command in generator.Generate(migration.UpOperations, model))
+            await db.Database.ExecuteSqlRawAsync(command.CommandText, ct);
     }
 }

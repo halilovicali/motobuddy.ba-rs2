@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'help.dart';
 import 'messages.dart';
 import 'rides.dart';
 import 'routes.dart';
@@ -226,6 +227,11 @@ class _RiderScreenState extends State<RiderScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Block'),
+          ),
+          TextButton(
+            onPressed: () =>
+                reportContent(context, widget.api, 'rider', widget.peerId),
+            child: const Text('Report'),
           ),
         ],
       ),

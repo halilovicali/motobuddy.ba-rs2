@@ -46,6 +46,8 @@ builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<RouteService>();
 builder.Services.AddScoped<RideService>();
 builder.Services.AddScoped<CommunityService>();
+builder.Services.AddScoped<AdminService>();
+builder.Services.AddScoped<SupportService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddHttpClient<OsrmRoutingService>(client =>
@@ -104,7 +106,7 @@ builder.Services.AddProblemDetails();
 if (builder.Environment.IsDevelopment())
 {
     builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
-        .WithOrigins("http://localhost:5173", "http://127.0.0.1:5173")
+        .WithOrigins("http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174")
         .AllowAnyHeader()
         .AllowAnyMethod()));
 }

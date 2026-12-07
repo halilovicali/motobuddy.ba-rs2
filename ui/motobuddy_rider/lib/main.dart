@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'community.dart';
+import 'help.dart';
 import 'messages.dart';
 import 'rides.dart';
 import 'routes.dart';
@@ -115,7 +116,13 @@ class _MotobuddyState extends State<Motobuddy> {
 }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen(this.api, this.onLogin, {super.key});
+  const AuthScreen(
+    this.api,
+    this.onLogin, {
+    super.key,
+    this.allowRegistration = true,
+  });
+  final bool allowRegistration;
   final Api api;
   final ValueChanged<Json> onLogin;
 
@@ -200,14 +207,15 @@ class _AuthScreenState extends State<AuthScreen> {
                           : 'Sign in',
                     ),
                   ),
-                  TextButton(
-                    onPressed: busy
-                        ? null
-                        : () => setState(() => register = !register),
-                    child: Text(
-                      register ? 'Back to sign in' : 'Create a rider account',
+                  if (widget.allowRegistration)
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() => register = !register),
+                      child: Text(
+                        register ? 'Back to sign in' : 'Create a rider account',
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -327,6 +335,13 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ),
           ListTile(
+            title: const Text('Support'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => SupportScreen(widget.api)),
+            ),
+          ),
+          ListTile(
             title: const Text('Blocked riders'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
@@ -362,7 +377,22 @@ class NotificationScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notifications')),
+    appBar: AppBar(
+      title: const Text('Notifications'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => Scaffold(
+                appBar: AppBar(title: const Text('Platform notices')),
+                body: PlatformNotices(api),
+              ),
+            ),
+          ),
+          child: const Text('Platform notices'),
+        ),
+      ],
+    ),
     body: Entries(
       load: () => api.page('notifications'),
       empty: 'No notifications yet',

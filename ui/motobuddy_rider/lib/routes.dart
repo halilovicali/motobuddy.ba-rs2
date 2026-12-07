@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'api.dart';
+import 'help.dart';
 import 'discussion.dart';
 import 'rides.dart';
 import 'route_map.dart';
@@ -499,6 +500,12 @@ class _RouteDetailsScreenState extends State<RouteDetailsScreen> {
                       ),
                     ),
                   ),
+                ),
+              if (route['visibility'] == 'Public')
+                TextButton(
+                  onPressed: () =>
+                      reportContent(context, widget.api, 'route', widget.id),
+                  child: const Text('Report route'),
                 ),
               TextButton.icon(
                 icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),

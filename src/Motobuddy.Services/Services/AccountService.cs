@@ -30,12 +30,27 @@ public sealed class AccountService(
     {
         var email = request.Email.Trim().ToUpperInvariant();
         var rider = await db.Riders.SingleOrDefaultAsync(x => x.NormalizedEmail == email, ct);
-        if (rider is null || !rider.IsActive)
+        if (rider is null)
             return null;
 
         var result = passwordHasher.VerifyHashedPassword(rider, rider.PasswordHash, request.Password);
         if (result == PasswordVerificationResult.Failed)
             return null;
+        if (!rider.IsActive)
+        {
+            if (rider.SuspendedUntil is DateTime until && until <= clock.GetUtcNow().UtcDateTime)
+            {
+                rider.IsActive = true;
+                rider.SuspendedUntil = null;
+                await db.SaveChangesAsync(ct);
+            }
+            else
+            {
+                var notice = await db.AccountNotices.Where(x => x.RiderId == rider.Id && x.Text.StartsWith("Account action:"))
+                    .OrderByDescending(x => x.Id).Select(x => x.Text).FirstOrDefaultAsync(ct);
+                throw ServiceException.Forbidden(notice ?? "This account is unavailable.");
+            }
+        }
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
         {
             rider.PasswordHash = passwordHasher.HashPassword(rider, request.Password);

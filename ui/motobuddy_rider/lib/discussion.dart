@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'help.dart';
 import 'widgets.dart';
 
 class DiscussionScreen extends StatefulWidget {
@@ -111,7 +112,16 @@ class _DiscussionScreenState extends State<DiscussionScreen> {
                 '${row['text']}\n${localDate(context, row['createdAt'] as String)}',
               ),
               trailing: row['riderId'] != widget.riderId
-                  ? null
+                  ? IconButton(
+                      tooltip: 'Report comment',
+                      icon: const Icon(Icons.flag_outlined),
+                      onPressed: () => reportContent(
+                        context,
+                        widget.api,
+                        'comment',
+                        row['id'] as int,
+                      ),
+                    )
                   : IconButton(
                       tooltip: 'Delete comment',
                       icon: const Icon(Icons.delete_outline),

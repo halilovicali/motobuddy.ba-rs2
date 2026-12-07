@@ -37,6 +37,8 @@ class Api {
           .timeout(const Duration(seconds: 20));
       final dynamic result = response.bodyBytes.isEmpty
           ? null
+          : (response.headers['content-type'] ?? '').startsWith('text/csv')
+          ? utf8.decode(response.bodyBytes)
           : jsonDecode(utf8.decode(response.bodyBytes));
       if (response.statusCode >= 400) {
         final errors = result is Map ? result['errors'] : null;
