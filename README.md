@@ -20,14 +20,14 @@ Each checkbox names the corresponding item from the [RS2 submission](motobuddy.b
 - [x] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** — Create, edit, and cancel group rides with a route, start time, meeting place, pace, and capacity.
 - [x] **Mobilna 6 — Pridruživanje grupnoj vožnji (pp. 11–12)** — Support open registration, manual approval or rejection, withdrawals, and participant removal. Prevent duplicate registrations and overbooking.
 - [x] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** and **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Add in-app ride notifications and mark-as-read.
-- [ ] **Opis web servisa (p. 16)** — Verify startup and migrations against a live SQL Server instance through Docker Compose.
+- [x] **Opis web servisa (p. 16)** — Verify startup and migrations against a live SQL Server instance through Docker Compose.
 
 ### 2. Flutter rider app and community
 
-- [ ] **Mobilna 1 — Korisnički profil (p. 9)** — Build mobile registration, sign-in, profile editing, and tabs for routes, favorites, and ride history.
-- [ ] **Mobilna 3 — Interaktivno planiranje ruta (p. 10)** — Build an interactive OpenStreetMap route planner for start, destination, and optional waypoints.
-- [ ] **Mobilna 4 — Pretraga i ocjenjivanje ruta (pp. 10–11)** — Build route search, map details, favorites, and rating and review screens.
-- [ ] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** and **Mobilna 6 — Pridruživanje grupnoj vožnji (pp. 11–12)** — Build ride discovery, scheduling, registration, and organizer controls.
+- [x] **Mobilna 1 — Korisnički profil (p. 9)** — Build mobile registration, sign-in, profile editing, and tabs for routes, favorites, and ride history.
+- [x] **Mobilna 3 — Interaktivno planiranje ruta (p. 10)** — Build an interactive OpenStreetMap route planner for start, destination, and optional waypoints.
+- [x] **Mobilna 4 — Pretraga i ocjenjivanje ruta (pp. 10–11)** — Build route search, map details, favorites, and rating and review screens.
+- [x] **Mobilna 5 — Kreiranje grupne vožnje (p. 11)** and **Mobilna 6 — Pridruživanje grupnoj vožnji (pp. 11–12)** — Build ride discovery, scheduling, registration, and organizer controls.
 - [ ] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Add a home feed for new routes, upcoming rides, and activity from followed riders.
 - [ ] **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** and **Mobilna 7 — Komunikacija (p. 12)** — Let riders follow and block accounts and comment or react on public content.
 - [ ] **Mobilna 7 — Komunikacija (p. 12)** — Add direct messages and group chats for ride organizers and accepted participants. Apply blocking, membership, and moderation rules to access.
@@ -85,6 +85,21 @@ dotnet run --project src/Motobuddy.WebAPI
 The local database is created beside the API project. For schema changes during development, use a fresh SQLite database file or run the SQL Server stack with migrations.
 
 In Swagger, register a rider and call the login endpoint. Paste the returned `accessToken` into **Authorize**. Use the seeded categories to plan and save a route, then create a ride. A second rider can request a spot or join directly, depending on the ride's approval mode.
+
+## Run the Flutter rider app
+
+Start the backend with Docker Compose. For browser testing, rebuild the API so it accepts the local Flutter preview origin on port 5173. Set `MOTOBUDDY_ROUTING_URL` in `.env` before restarting the API if you want to plan routes.
+
+From `ui/motobuddy_rider` with Flutter 3.50 or newer:
+
+```bash
+flutter pub get
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173
+```
+
+Open [localhost:5173](http://localhost:5173) and create a rider account. The app uses the API at `http://localhost:5130` for the browser and `http://10.0.2.2:5130` for the Android emulator by default. For another backend address, pass `--dart-define=API_BASE_URL=...`. For Android, start an emulator, run `flutter devices`, then use `flutter run -d <device-id>`.
+
+Use **Routes** to find routes or tap the map to plan one. Use **Rides** to schedule a ride or request a spot. Sign in with a second account to test the organizer and participant actions separately. The **Profile** screen lists your routes, favorites, and rides. Open the bell icon to view ride notifications.
 
 ## Verify the core
 

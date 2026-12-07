@@ -52,6 +52,15 @@ class RoutingFixture(BaseHTTPRequestHandler):
 
 
 def check(base):
+    for origin, allowed in (("http://localhost:5173", True), ("https://example.test", False)):
+        request = Request(base + "/api/accounts/login", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,authorization",
+        }, method="OPTIONS")
+        with urlopen(request, timeout=15) as response:
+            assert (response.headers.get("Access-Control-Allow-Origin") == origin) == allowed
+
     def api(method, path, body=None, token=None, expect=200):
         headers = {"Content-Type": "application/json"}
         if token:
