@@ -23,13 +23,13 @@ public record RouteRatingResponse(
 
 public record RouteDetails(
     RouteSummary Route, string? Description, PlannedPath Path, bool IsFavorite,
-    RouteRatingResponse? MyRating, IReadOnlyList<RideSummary> UpcomingRides);
+    RouteRatingResponse? MyRating, IReadOnlyList<RideSummary> UpcomingRides, int? SourceRouteId);
 
 public record RideSummary(
     int Id, int? RouteId, string Title, int OrganizerId, string OrganizerName, DateTime StartsAt,
     string MeetingPlace, RidePace Pace, int Capacity, int AcceptedCount, RideApproval Approval, RideStatus Status);
 
-public record RideDetails(RideSummary Ride, ParticipationStatus? MyParticipation);
+public record RideDetails(RideSummary Ride, ParticipationStatus? MyParticipation, bool Attended, bool HasReviewed);
 
 public record ParticipantResponse(int RiderId, string RiderName, ParticipationStatus Status, DateTime UpdatedAt);
 

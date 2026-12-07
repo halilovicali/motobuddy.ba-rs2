@@ -1,7 +1,12 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'api.dart';
+import 'download.dart';
+import 'rider_tools_ui.dart';
 import 'help.dart';
 import 'discussion.dart';
 import 'rides.dart';
@@ -47,6 +52,36 @@ class _RoutesViewState extends State<RoutesView> {
     });
   }
 
+  Future<void> importGpx() async {
+    await perform(context, () async {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'GPX',
+            extensions: ['gpx'],
+            mimeTypes: ['application/gpx+xml', 'application/xml', 'text/xml'],
+          ),
+        ],
+      );
+      if (file == null || !mounted) return;
+      if (await file.length() > 2000000)
+        throw ApiError('Choose a GPX file of up to 2 MB.');
+      final gpx = utf8.decode(await file.readAsBytes());
+      final preview = await widget.api.object(
+        'routes/gpx/preview',
+        method: 'POST',
+        body: {'gpx': gpx},
+      );
+      if (!mounted) return;
+      final saved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => RoutePlanner(widget.api, imported: preview, gpx: gpx),
+        ),
+      );
+      if (saved == true && mounted) setState(() => revision++);
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -62,6 +97,15 @@ class _RoutesViewState extends State<RoutesView> {
               label: Text(
                 filters.isEmpty ? 'Filters' : 'Filters (${filters.length})',
               ),
+            ),
+            OutlinedButton(
+              onPressed: () =>
+                  saveSearch(context, widget.api, 'route', filters),
+              child: const Text('Save search'),
+            ),
+            OutlinedButton(
+              onPressed: importGpx,
+              child: const Text('Import GPX'),
             ),
             FilledButton.icon(
               icon: const Icon(Icons.add),
@@ -220,7 +264,15 @@ class _RouteFiltersState extends State<RouteFilters> {
 }
 
 class RoutePlanner extends StatefulWidget {
-  const RoutePlanner(this.api, {super.key, this.existing});
+  const RoutePlanner(
+    this.api, {
+    super.key,
+    this.existing,
+    this.imported,
+    this.gpx,
+  });
+  final Json? imported;
+  final String? gpx;
   final Api api;
   final Json? existing;
   @override
@@ -230,15 +282,18 @@ class RoutePlanner extends StatefulWidget {
 class _RoutePlannerState extends State<RoutePlanner> {
   final form = GlobalKey<FormState>();
   Json? get route => widget.existing?['route'] as Json?;
-  late final name = TextEditingController(text: route?['name'] as String?);
+  late final name = TextEditingController(
+    text: (route?['name'] ?? widget.imported?['name']) as String?,
+  );
   late final region = TextEditingController(text: route?['region'] as String?);
   late final description = TextEditingController(
     text: widget.existing?['description'] as String?,
   );
-  late final points = widget.existing == null
+  late Json? path =
+      (widget.existing?['path'] ?? widget.imported?['path']) as Json?;
+  late final points = path == null
       ? <LatLng>[]
-      : coordinates(widget.existing!['path']['waypoints']);
-  late Json? path = widget.existing?['path'] as Json?;
+      : coordinates(path!['waypoints']);
   late final selected = <String, int>{
     if (route != null)
       for (final key in categoryKinds.keys)
@@ -279,18 +334,27 @@ class _RoutePlannerState extends State<RoutePlanner> {
           });
         return;
       }
-      await widget.api.request(
-        route == null ? 'routes' : 'routes/${route!['id']}',
-        method: route == null ? 'POST' : 'PUT',
-        body: {
-          'name': name.text.trim(),
-          'region': region.text.trim(),
-          'description': description.text.trim(),
-          'visibility': visibility,
-          'waypoints': waypoints,
-          ...selected,
-        },
-      );
+      final fields = <String, dynamic>{
+        'name': name.text.trim(),
+        'region': region.text.trim(),
+        'description': description.text.trim(),
+        'visibility': visibility,
+        'waypoints': waypoints,
+        ...selected,
+      };
+      if (widget.gpx != null) {
+        await widget.api.request(
+          'routes/gpx/import',
+          method: 'POST',
+          body: {'gpx': widget.gpx, 'route': fields},
+        );
+      } else {
+        await widget.api.request(
+          route == null ? 'routes' : 'routes/${route!['id']}',
+          method: route == null ? 'POST' : 'PUT',
+          body: fields,
+        );
+      }
       if (mounted) Navigator.pop(context, true);
     });
     if (mounted) setState(() => busy = false);
@@ -306,7 +370,15 @@ class _RoutePlannerState extends State<RoutePlanner> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(route == null ? 'Plan a route' : 'Edit route')),
+    appBar: AppBar(
+      title: Text(
+        widget.gpx != null
+            ? 'Preview GPX import'
+            : route == null
+            ? 'Plan a route'
+            : 'Edit route',
+      ),
+    ),
     body: LoadView(
       all,
       (list) => Form(
@@ -314,43 +386,46 @@ class _RoutePlannerState extends State<RoutePlanner> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
-              'Tap the map to add your start, destination, and any waypoints.',
+            Text(
+              widget.gpx == null
+                  ? 'Tap the map to add your start, destination, and any waypoints.'
+                  : 'Review the GPX path, add the route details, and choose who can see it.',
             ),
             const SizedBox(height: 12),
             RouteMap(
               key: ValueKey(preview),
               waypoints: points,
               geometry: path == null ? [] : coordinates(path!['geometry']),
-              onTap: busy || points.length >= 25
+              onTap: widget.gpx != null || busy || points.length >= 25
                   ? null
                   : (point) => setState(() {
                       points.add(point);
                       path = null;
                     }),
             ),
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('${points.length} / 25 points'),
-                TextButton(
-                  onPressed: busy || points.isEmpty
-                      ? null
-                      : () => setState(() {
-                          points.removeLast();
-                          path = null;
-                        }),
-                  child: const Text('Undo point'),
-                ),
-                OutlinedButton(
-                  onPressed: busy || points.length < 2
-                      ? null
-                      : () => submit(save: false),
-                  child: const Text('Preview route'),
-                ),
-              ],
-            ),
+            if (widget.gpx == null)
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('${points.length} / 25 points'),
+                  TextButton(
+                    onPressed: busy || points.isEmpty
+                        ? null
+                        : () => setState(() {
+                            points.removeLast();
+                            path = null;
+                          }),
+                    child: const Text('Undo point'),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy || points.length < 2
+                        ? null
+                        : () => submit(save: false),
+                    child: const Text('Preview route'),
+                  ),
+                ],
+              ),
             if (path != null)
               Text(
                 '${distance(path!)} · ${((path!['durationSeconds'] as num) / 60).round()} min',
@@ -478,6 +553,16 @@ class _RouteDetailsScreenState extends State<RouteDetailsScreen> {
           if ((details['description'] as String?)?.isNotEmpty ?? false)
             Text(details['description'] as String),
           const SizedBox(height: 12),
+          if (details['sourceRouteId'] case final int source)
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      RouteDetailsScreen(widget.api, widget.riderId, source),
+                ),
+              ),
+              child: const Text('View original route'),
+            ),
           RouteMap(
             key: ObjectKey(path),
             geometry: coordinates(path['geometry']),
@@ -486,6 +571,56 @@ class _RouteDetailsScreenState extends State<RouteDetailsScreen> {
           Wrap(
             spacing: 12,
             children: [
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => perform(context, () async {
+                        final gpx =
+                            await widget.api.request('$endpoint/gpx') as String;
+                        await downloadGpx(
+                          'motobuddy-route-${widget.id}.gpx',
+                          gpx,
+                        );
+                      }),
+                child: const Text('Export GPX'),
+              ),
+              if (route['visibility'] == 'Public') ...[
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => change(() async {
+                          final clone = await widget.api.object(
+                            '$endpoint/clone',
+                            method: 'POST',
+                          );
+                          if (!mounted) return;
+                          final id = clone['route']['id'] as int;
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => RouteDetailsScreen(
+                                widget.api,
+                                widget.riderId,
+                                id,
+                              ),
+                            ),
+                          );
+                        }),
+                  child: const Text('Clone privately'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => RoadAlertsScreen(
+                        widget.api,
+                        widget.id,
+                        widget.riderId,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Road alerts'),
+                ),
+              ],
+
               if (route['visibility'] == 'Public')
                 TextButton.icon(
                   icon: const Icon(Icons.forum_outlined),
@@ -553,6 +688,17 @@ class _RouteDetailsScreenState extends State<RouteDetailsScreen> {
           if ((details['upcomingRides'] as List).isEmpty)
             const Text('No upcoming rides'),
           const SizedBox(height: 12),
+          TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => VerifiedReviewsScreen(
+                  widget.api,
+                  '$endpoint/verified-reviews',
+                ),
+              ),
+            ),
+            child: const Text('Verified ride reviews'),
+          ),
           Text(
             'Ratings (${route['ratingCount']})',
             style: Theme.of(context).textTheme.titleMedium,
@@ -567,55 +713,5 @@ class _RouteDetailsScreenState extends State<RouteDetailsScreen> {
         ],
       );
     }, retry: () => setState(() => data = load())),
-  );
-}
-
-class RatingDialog extends StatefulWidget {
-  const RatingDialog(this.rating, {super.key});
-  final Json? rating;
-  @override
-  State<RatingDialog> createState() => _RatingDialogState();
-}
-
-class _RatingDialogState extends State<RatingDialog> {
-  late final review = TextEditingController(
-    text: widget.rating?['review'] as String?,
-  );
-  late int stars = widget.rating?['stars'] as int? ?? 5;
-
-  @override
-  void dispose() {
-    review.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Rate route'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DropdownButtonFormField(
-          initialValue: stars,
-          decoration: const InputDecoration(labelText: 'Stars'),
-          items: [
-            for (var score = 1; score <= 5; score++)
-              DropdownMenuItem(value: score, child: Text('$score / 5')),
-          ],
-          onChanged: (value) => setState(() => stars = value!),
-        ),
-        const SizedBox(height: 12),
-        FormFieldText(review, 'Review', required: false, limit: 1000),
-      ],
-    ),
-    actions: [
-      FilledButton(
-        onPressed: () => Navigator.pop(context, <String, dynamic>{
-          'stars': stars,
-          'review': review.text.trim(),
-        }),
-        child: const Text('Save rating'),
-      ),
-    ],
   );
 }

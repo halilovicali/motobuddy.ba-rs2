@@ -40,9 +40,34 @@ public sealed class RoutesController(RouteService routes, OsrmRoutingService rou
         return NoContent();
     }
 
+    [HttpPost("gpx/preview"), RequestSizeLimit(3000000)]
+    public GpxPreview Preview(GpxRequest request) => GpxService.Parse(request.Gpx);
+
+    [HttpPost("gpx/import"), RequestSizeLimit(3000000)]
+    public async Task<ActionResult<RouteDetails>> Import(GpxImportRequest request, CancellationToken ct)
+    {
+        var id = await routes.ImportAsync(RiderId, request, ct);
+        return CreatedAtAction(nameof(Get), new { id }, await routes.GetAsync(id, RiderId, ct));
+    }
+
+    [HttpGet("{id:int}/gpx")]
+    public async Task<IActionResult> Export(int id, CancellationToken ct) =>
+        File(await routes.ExportAsync(id, RiderId, ct), "application/gpx+xml", $"motobuddy-route-{id}.gpx");
+
+    [HttpPost("{id:int}/clone")]
+    public async Task<ActionResult<RouteDetails>> Clone(int id, CancellationToken ct)
+    {
+        var clone = await routes.CloneAsync(id, RiderId, ct);
+        return CreatedAtAction(nameof(Get), new { id = clone }, await routes.GetAsync(clone, RiderId, ct));
+    }
+
     [HttpGet("{id:int}/ratings")]
     public Task<PageResult<RouteRatingResponse>> Ratings(int id, [FromQuery] PageQuery page, CancellationToken ct) =>
         routes.RatingsAsync(id, RiderId, page, ct);
+
+    [HttpGet("{id:int}/verified-reviews")]
+    public Task<PageResult<VerifiedReviewResponse>> VerifiedReviews(int id, [FromQuery] PageQuery page, CancellationToken ct) =>
+        routes.VerifiedReviewsAsync(id, RiderId, page, ct);
 
     [HttpPut("{id:int}/rating")]
     public async Task<IActionResult> Rate(int id, RouteRatingRequest request, CancellationToken ct)

@@ -18,6 +18,7 @@ from threading import Thread
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit, parse_qs
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,10 +28,18 @@ API_DLL = API_DIR / "bin" / "Debug" / "net10.0" / "Motobuddy.WebAPI.dll"
 
 class RoutingFixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        if not self.path.startswith("/route/v1/driving/"):
+        if self.path.startswith("/v1/forecast"):
+            day = parse_qs(urlsplit(self.path).query)["start_date"][0]
+            response = {"hourly": {
+                "time": [f"{day}T{hour:02d}:00" for hour in range(24)],
+                "temperature_2m": [12.5] * 24,
+                "precipitation": [0.5] * 24,
+                "wind_speed_10m": [11.0] * 24,
+            }}
+        elif not self.path.startswith("/route/v1/driving/"):
             self.send_error(404)
             return
-        if self.path.startswith("/route/v1/driving/0.000000,0.000000"):
+        elif self.path.startswith("/route/v1/driving/0.000000,0.000000"):
             response = {"code": "NoSegment"}
         else:
             response = {
@@ -76,7 +85,7 @@ def check(base, database):
             payload = response.read()
             codes = expect if isinstance(expect, tuple) else (expect,)
             assert response.code in codes, (method, path, response.code, payload)
-            return response.code, (payload.decode() if response.headers.get_content_type() == "text/csv"
+            return response.code, (payload.decode() if response.headers.get_content_type() in ("text/csv", "application/gpx+xml")
                                    else json.loads(payload) if payload else None)
 
     def login(email):
@@ -342,6 +351,92 @@ def check(base, database):
     api("PUT", admin_route, {"action": "Restore", "reason": "Removal is permanent"}, admin, 409)
 
 
+    prefs = {"rideRegistration": True, "rideChanges": True, "messages": True,
+             "savedSearches": True, "announcements": True}
+    assert api("GET", "/api/rider-tools/preferences", token=second)[1]["messages"] is True
+    api("PUT", "/api/rider-tools/preferences", {**prefs, "messages": False, "announcements": False}, second)
+    assert api("GET", "/api/help/announcements", token=second)[1] == []
+    api("POST", f"/api/community/conversations/direct/{second_id}", {"text": "Muted notification"}, organizer, 204)
+    api("PUT", "/api/rider-tools/preferences", prefs, second)
+    muted_notices = api("GET", "/api/rider-tools/notices", token=second)[1]["total"]
+    api("POST", f"/api/community/conversations/direct/{second_id}", {"text": "Alert for new message"}, organizer, 204)
+    notices = api("GET", "/api/rider-tools/notices", token=second)[1]
+    assert notices["total"] == muted_notices + 1
+    assert notices["items"][0]["kind"] == "message"
+
+    gpx = ('<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="fixture">'
+           '<trk><name>GPX forest loop</name><trkseg>'
+           '<trkpt lat="43.85" lon="18.4"/><trkpt lat="43.86" lon="18.41"/>'
+           '<trkpt lat="43.85" lon="18.4"/></trkseg></trk></gpx>')
+    preview = api("POST", "/api/routes/gpx/preview", {"gpx": gpx}, second)[1]
+    assert len(preview["path"]["geometry"]) == 3
+    assert preview["path"]["distanceMeters"] > 0
+    api("POST", "/api/routes/gpx/preview",
+        {"gpx": "<!DOCTYPE gpx [<!ELEMENT gpx ANY>]><gpx/>"}, second, 400)
+    api("POST", "/api/routes/gpx/preview",
+        {"gpx": gpx.replace('lat="43.86"', 'lat="120"')}, second, 400)
+
+    search_id = api("POST", "/api/rider-tools/searches",
+                    {"kind": "route", "label": "Forest routes", "name": "forest", "styleId": 1}, second, 201)[1]["id"]
+    assert api("GET", "/api/rider-tools/searches", token=first)[1] == []
+    imported = api("POST", "/api/routes/gpx/import", {"gpx": gpx, "route": {
+        **route, "name": preview["name"], "visibility": "Private",
+        "waypoints": preview["path"]["waypoints"],
+    }}, organizer, 201)[1]
+    imported_id = imported["route"]["id"]
+    imported_path = f"/api/routes/{imported_id}"
+    assert imported["path"]["geometry"] == preview["path"]["geometry"]
+    api("GET", imported_path + "/gpx", token=second, expect=404)
+    assert api("GET", "/api/rider-tools/notices", token=second)[1]["total"] == muted_notices + 1
+    exported = api("GET", imported_path + "/gpx", token=organizer)[1]
+    assert api("POST", "/api/routes/gpx/preview", {"gpx": exported}, organizer)[1]["path"]["geometry"] == preview["path"]["geometry"]
+    api("PUT", imported_path, {**route, "name": preview["name"], "waypoints": preview["path"]["waypoints"]}, organizer, 204)
+    notice = api("GET", "/api/rider-tools/notices", token=second)[1]["items"][0]
+    assert notice["kind"] == "savedSearch" and notice["routeId"] == imported_id
+    api("PUT", f"/api/rider-tools/notices/{notice['id']}/read", token=first, expect=404)
+    api("PUT", f"/api/rider-tools/notices/{notice['id']}/read", token=second, expect=204)
+    assert api("GET", "/api/rider-tools/notices", token=second)[1]["items"][0]["isRead"]
+    clone = api("POST", imported_path + "/clone", token=second, expect=201)[1]
+    assert clone["sourceRouteId"] == imported_id and clone["route"]["visibility"] == "Private"
+    api("GET", f"/api/routes/{clone['route']['id']}", token=first, expect=404)
+    api("DELETE", f"/api/rider-tools/searches/{search_id}", token=first, expect=204)
+    assert len(api("GET", "/api/rider-tools/searches", token=second)[1]) == 1
+
+    api("POST", "/api/rider-tools/searches", {"kind": "ride", "label": "Relaxed rides",
+        "name": "forest", "pace": "Relaxed", "hasSpace": True}, second, 201)
+    new_ride = api("POST", "/api/rides", {**ride, "routeId": imported_id, "title": "Forest ride", "capacity": 2,
+        "approval": "Open"}, organizer, 201)[1]["ride"]["id"]
+    ride_url = f"/api/rides/{new_ride}"
+    assert api("GET", "/api/rides?name=Forest&pace=Relaxed&hasSpace=true", token=second)[1]["total"] == 1
+    assert api("GET", "/api/rider-tools/notices", token=second)[1]["items"][0]["rideId"] == new_ride
+    assert api("GET", ride_url + "/weather", token=second)[1]["forecast"]["temperatureC"] == 12.5
+
+    alert_path = f"/api/rider-tools/routes/{imported_id}/alerts"
+    api("POST", alert_path, {"kind": "Closure", "text": "Road closed at the junction.",
+        "expiresAt": (now + timedelta(days=1)).isoformat()}, second, 204)
+    alert_id = api("GET", alert_path, token=first)[1][0]["id"]
+    api("POST", "/api/help/reports", {"target": "roadAlert", "targetId": alert_id, "reason": "Already reopened"}, first, 204)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE RoadAlerts SET ExpiresAt = '2000-01-01 00:00:00' WHERE Id = ?", (alert_id,))
+    assert api("GET", alert_path, token=first)[1] == []
+
+    api("POST", ride_url + "/registration", token=second)
+    api("POST", ride_url + "/registration", token=first)
+    api("POST", ride_url + "/complete", {"attendedRiderIds": [second_id]}, organizer, 409)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE Rides SET StartsAt = '2000-01-01 00:00:00' WHERE Id = ?", (new_ride,))
+    api("POST", ride_url + "/complete", {"attendedRiderIds": [organizer_id]}, organizer, 400)
+    api("POST", ride_url + "/complete", {"attendedRiderIds": [second_id]}, first, 404)
+    api("POST", ride_url + "/complete", {"attendedRiderIds": [second_id]}, organizer, 204)
+    assert api("GET", ride_url, token=second)[1]["attended"]
+    assert api("GET", ride_url + "/weather", token=second)[1]["forecast"] is None
+    review = {"stars": 5, "review": "Great ride."}
+    api("POST", ride_url + "/verified-reviews", review, first, 403)
+    api("POST", ride_url + "/verified-reviews", review, second, 204)
+    api("POST", ride_url + "/verified-reviews", review, second, 409)
+    assert api("GET", imported_path + "/verified-reviews", token=first)[1]["items"][0]["stars"] == 5
+
+
 def main():
     fixture = ThreadingHTTPServer(("127.0.0.1", 0), RoutingFixture)
     Thread(target=fixture.serve_forever, daemon=True).start()
@@ -360,6 +455,7 @@ def main():
             "Administrator__Email": "admin@example.test",
             "Administrator__Password": "motobuddy-smoke-password",
             "Routing__BaseUrl": f"http://127.0.0.1:{fixture.server_port}/",
+            "Weather__BaseUrl": f"http://127.0.0.1:{fixture.server_port}/",
         }
         with (Path(temp) / "api.log").open("w+") as log, Popen(
             ["dotnet", str(API_DLL)], cwd=API_DIR, env=env, stdout=log, stderr=log

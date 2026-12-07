@@ -32,5 +32,5 @@ public sealed class HelpController(SupportService support, CommunityService comm
 
     [HttpGet("announcements")]
     public async Task<IActionResult> Announcements(CancellationToken ct) =>
-        Ok(await support.AnnouncementsAsync(User.IsInRole(nameof(UserRole.Administrator)) ? UserRole.Administrator : UserRole.Rider, ct));
+        Ok(await support.AnnouncementsAsync(User.IsInRole(nameof(UserRole.Administrator)) ? UserRole.Administrator : UserRole.Rider, RiderId, ct));
 }

@@ -30,6 +30,12 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
     public DbSet<AccountNotice> AccountNotices => Set<AccountNotice>();
     public DbSet<PlatformSetting> Settings => Set<PlatformSetting>();
 
+    public DbSet<SavedSearch> SavedSearches => Set<SavedSearch>();
+    public DbSet<RiderPreferences> Preferences => Set<RiderPreferences>();
+    public DbSet<FeatureNotice> FeatureNotices => Set<FeatureNotice>();
+    public DbSet<RoadAlert> RoadAlerts => Set<RoadAlert>();
+    public DbSet<VerifiedReview> VerifiedReviews => Set<VerifiedReview>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
@@ -127,6 +133,14 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
         model.Entity<AccountNotice>().HasIndex(x => new { x.RiderId, x.CreatedAt });
         model.Entity<PlatformSetting>().HasKey(x => x.Key);
         model.Entity<PlatformSetting>().Property(x => x.Key).HasMaxLength(80);
+
+        model.Entity<SavedSearch>().HasIndex(x => new { x.Kind, x.RiderId });
+        model.Entity<RiderPreferences>().HasKey(x => x.RiderId);
+        model.Entity<RiderPreferences>().HasOne<Rider>().WithOne().HasForeignKey<RiderPreferences>(x => x.RiderId);
+        model.Entity<FeatureNotice>().HasIndex(x => new { x.RiderId, x.Id });
+        model.Entity<RoadAlert>().HasIndex(x => new { x.RouteId, x.ExpiresAt });
+        model.Entity<VerifiedReview>().HasKey(x => new { x.RideId, x.RiderId });
+        model.Entity<VerifiedReview>().Property(x => x.Review).HasMaxLength(1000);
 
         foreach (var foreignKey in model.Model.GetEntityTypes().SelectMany(x => x.GetForeignKeys()))
             foreignKey.DeleteBehavior = DeleteBehavior.Restrict;

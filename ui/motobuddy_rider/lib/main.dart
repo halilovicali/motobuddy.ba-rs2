@@ -5,6 +5,7 @@ import 'community.dart';
 import 'help.dart';
 import 'messages.dart';
 import 'rides.dart';
+import 'rider_tools_ui.dart';
 import 'routes.dart';
 import 'widgets.dart';
 
@@ -335,6 +336,27 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ),
           ListTile(
+            title: const Text('Saved searches'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SavedSearchesScreen(
+                  widget.api,
+                  (kind, path) => kind == 'route'
+                      ? RouteEntries(widget.api, riderId, path)
+                      : RideEntries(widget.api, riderId, path),
+                ),
+              ),
+            ),
+          ),
+          ListTile(
+            title: const Text('Notification preferences'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => PreferencesScreen(widget.api)),
+            ),
+          ),
+          ListTile(
             title: const Text('Support'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
@@ -394,7 +416,19 @@ class NotificationScreen extends StatelessWidget {
       ],
     ),
     body: Entries(
-      load: () => api.page('notifications'),
+      load: () async {
+        final groups = await Future.wait([
+          api.page('notifications'),
+          api.page('rider-tools/notices'),
+        ]);
+        return [
+          ...groups[0],
+          ...groups[1].map((notice) => {...notice, 'feature': true}),
+        ]..sort(
+          (a, b) =>
+              (b['createdAt'] as String).compareTo(a['createdAt'] as String),
+        );
+      },
       empty: 'No notifications yet',
       tile: (context, notification, refresh) => ListTile(
         leading: Icon(
@@ -402,25 +436,48 @@ class NotificationScreen extends StatelessWidget {
               ? Icons.notifications_none
               : Icons.notifications_active,
         ),
-        title: Text(labels[notification['type']] ?? 'Ride notification'),
+        title: Text(
+          notification['text'] as String? ??
+              labels[notification['type']] ??
+              'Ride notification',
+        ),
         subtitle: Text(localDate(context, notification['createdAt'] as String)),
         onTap: () => perform(context, () async {
           if (notification['isRead'] == false) {
+            final source = notification['feature'] == true
+                ? 'rider-tools/notices'
+                : 'notifications';
             await api.request(
-              "notifications/${notification['id']}/read",
+              "$source/${notification['id']}/read",
               method: 'PUT',
             );
           }
           if (!context.mounted) return;
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => RideDetailsScreen(
-                api,
-                riderId,
-                notification['rideId'] as int,
-              ),
-            ),
-          );
+          final id = notification['rideId'] as int?;
+          final route = notification['routeId'] as int?;
+          final peer = notification['peerId'] as int?;
+          Widget? screen;
+          if (id != null && notification['kind'] == 'message') {
+            screen = ConversationScreen(api, riderId, 'ride', id, 'Ride chat');
+          } else if (id != null) {
+            screen = RideDetailsScreen(api, riderId, id);
+          } else if (route != null) {
+            screen = RouteDetailsScreen(api, riderId, route);
+          } else if (peer != null) {
+            screen = ConversationScreen(
+              api,
+              riderId,
+              'direct',
+              peer,
+              'Direct message',
+            );
+          }
+          if (screen != null) {
+            final destination = screen;
+            await Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => destination));
+          }
           if (context.mounted) refresh();
         }),
       ),

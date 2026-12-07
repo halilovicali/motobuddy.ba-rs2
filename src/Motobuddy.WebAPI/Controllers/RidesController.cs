@@ -10,7 +10,7 @@ namespace Motobuddy.WebAPI.Controllers;
 public sealed class RidesController(RideService rides) : RiderControllerBase
 {
     [HttpGet]
-    public Task<PageResult<RideSummary>> Upcoming([FromQuery] PageQuery page, CancellationToken ct) =>
+    public Task<PageResult<RideSummary>> Upcoming([FromQuery] RideSearch page, CancellationToken ct) =>
         rides.UpcomingAsync(RiderId, page, ct);
 
     [HttpGet("mine")]
@@ -70,6 +70,32 @@ public sealed class RidesController(RideService rides) : RiderControllerBase
     public async Task<IActionResult> Remove(int id, int participantId, CancellationToken ct)
     {
         await rides.RemoveAsync(id, RiderId, participantId, ct);
+        return NoContent();
+    }
+
+    [HttpGet("{id:int}/weather")]
+    public async Task<IActionResult> Weather(int id, CancellationToken ct) =>
+        Ok(new { Forecast = await rides.WeatherAsync(id, RiderId, ct) });
+
+    [HttpGet("{id:int}/attendance")]
+    public Task<IReadOnlyList<AttendanceResponse>> Attendance(int id, CancellationToken ct) =>
+        rides.AttendanceAsync(id, RiderId, ct);
+
+    [HttpPost("{id:int}/complete")]
+    public async Task<IActionResult> Complete(int id, AttendanceRequest request, CancellationToken ct)
+    {
+        await rides.CompleteAsync(id, RiderId, request, ct);
+        return NoContent();
+    }
+
+    [HttpGet("{id:int}/verified-reviews")]
+    public Task<PageResult<VerifiedReviewResponse>> Reviews(int id, [FromQuery] PageQuery page, CancellationToken ct) =>
+        rides.VerifiedReviewsAsync(id, RiderId, page, ct);
+
+    [HttpPost("{id:int}/verified-reviews")]
+    public async Task<IActionResult> Review(int id, RouteRatingRequest request, CancellationToken ct)
+    {
+        await rides.ReviewAsync(id, RiderId, request, ct);
         return NoContent();
     }
 

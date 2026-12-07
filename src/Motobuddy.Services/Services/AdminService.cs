@@ -125,12 +125,20 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
                     var riders = await db.Participations.Where(x => x.RideId == id &&
                         (x.Status == ParticipationStatus.Accepted || x.Status == ParticipationStatus.Pending))
                         .Select(x => x.RiderId).ToListAsync(ct);
-                    foreach (var rider in riders) Notice(rider, $"Ride cancelled: {ride.Title}. {reason.Trim()}");
+                    var muted = await db.Preferences.Where(x => riders.Contains(x.RiderId) && !x.RideChanges)
+                        .Select(x => x.RiderId).ToListAsync(ct);
+                    foreach (var rider in riders.Except(muted))
+                        db.FeatureNotices.Add(new FeatureNotice { RiderId = rider, Kind = "rideChange",
+                            Text = $"Ride cancelled: {ride.Title}. {reason.Trim()}", CreatedAt = Now });
                 }
                 break;
             case "comment" when !removed:
                 var comment = await db.Comments.FindAsync([id], ct) ?? throw ServiceException.Missing("Comment not found.");
                 comment.IsHidden = hidden;
+                break;
+            case "roadAlert" when !removed:
+                var alert = await db.RoadAlerts.FindAsync([id], ct) ?? throw ServiceException.Missing("Road alert not found.");
+                alert.IsHidden = hidden;
                 break;
             case "message" when !removed:
                 var message = await db.Messages.FindAsync([id], ct) ?? throw ServiceException.Missing("Message not found.");
@@ -163,6 +171,8 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
             "comment" => await db.Comments.Where(x => x.Id == targetId &&
                     (x.RideId != null || x.Route!.Visibility == RouteVisibility.Public))
                 .Select(x => new AdminReportTarget("Reported comment", x.Text)).SingleOrDefaultAsync(ct),
+            "roadAlert" => await db.RoadAlerts.Where(x => x.Id == targetId && x.Route.Visibility == RouteVisibility.Public)
+                .Select(x => new AdminReportTarget(x.Kind, x.Text)).SingleOrDefaultAsync(ct),
             "message" => await db.Messages.Where(x => x.Id == targetId)
                 .Select(x => new AdminReportTarget("Reported message", x.Text)).SingleOrDefaultAsync(ct),
             _ => null

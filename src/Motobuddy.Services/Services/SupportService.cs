@@ -63,12 +63,14 @@ public sealed class SupportService(MotobuddyDbContext db, AdminService admin, Ti
         db.AccountNotices.AsNoTracking().Where(x => x.RiderId == riderId)
             .OrderByDescending(x => x.Id).ToPageAsync(page, ct);
 
-    public async Task<IReadOnlyList<Announcement>> AnnouncementsAsync(UserRole? role, CancellationToken ct)
+    public async Task<IReadOnlyList<Announcement>> AnnouncementsAsync(UserRole? role, int? riderId, CancellationToken ct)
     {
         var now = Now;
         var query = db.Announcements.AsNoTracking();
         if (role != null)
         {
+            if (await db.Preferences.AnyAsync(x => x.RiderId == riderId && !x.Announcements, ct))
+                return [];
             var audience = role == UserRole.Administrator ? "Administrators" : "Riders";
             query = query.Where(x => (x.Audience == "All" || x.Audience == audience)
                 && x.StartsAt <= now && (x.ExpiresAt == null || x.ExpiresAt > now));

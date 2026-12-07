@@ -7,14 +7,24 @@ using Motobuddy.Services.Database;
 
 namespace Motobuddy.Services.Services;
 
-public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
+public sealed class RideService(MotobuddyDbContext db, RiderToolsService tools, WeatherService weather, TimeProvider clock)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
-    public Task<PageResult<RideSummary>> UpcomingAsync(int riderId, PageQuery page, CancellationToken ct) =>
-        db.VisibleRides(riderId).AsNoTracking().Where(x => x.Status == RideStatus.Scheduled && x.StartsAt > Now)
+    public Task<PageResult<RideSummary>> UpcomingAsync(int riderId, RideSearch page, CancellationToken ct)
+    {
+        var name = page.Name?.Trim().ToUpperInvariant();
+        var region = page.Region?.Trim().ToUpperInvariant();
+        if (page.Pace is RidePace pace && !Enum.IsDefined(pace)) throw ServiceException.Invalid("Choose a valid pace.");
+        return db.VisibleRides(riderId).AsNoTracking().Where(x => x.Status == RideStatus.Scheduled && x.StartsAt > Now
+            && (name == null || x.Title.ToUpper().Contains(name))
+            && (region == null || x.Route.Visibility == RouteVisibility.Public && x.Route.Region.ToUpper().Contains(region))
+            && (page.Pace == null || x.Pace == page.Pace)
+            && (!page.HasSpace || x.Participants.Count(p => p.Status == ParticipationStatus.Accepted) < x.Capacity))
             .OrderBy(x => x.StartsAt).ThenBy(x => x.Id)
             .Select(SummaryFor(riderId)).ToPageAsync(page, ct);
+
+    }
 
     public Task<PageResult<RideSummary>> MyRidesAsync(int riderId, PageQuery page, CancellationToken ct) =>
         db.VisibleRides(riderId).AsNoTracking().Where(x => x.OrganizerId == riderId || x.Participants.Any(p => p.RiderId == riderId))
@@ -29,7 +39,9 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
         var participation = await db.Participations.AsNoTracking()
             .Where(x => x.RideId == rideId && x.RiderId == riderId)
             .Select(x => (ParticipationStatus?)x.Status).SingleOrDefaultAsync(ct);
-        return new(ride, participation);
+        var attended = await db.Participations.AnyAsync(x => x.RideId == rideId && x.RiderId == riderId && x.Attended, ct);
+        var reviewed = await db.VerifiedReviews.AnyAsync(x => x.RideId == rideId && x.RiderId == riderId, ct);
+        return new(ride, participation, attended, reviewed);
     }
 
     public async Task<PlannedPath> GetRoutePathAsync(int rideId, int riderId, CancellationToken ct)
@@ -83,6 +95,7 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
 
         // A simultaneous route visibility change must observe this event or conflict with this save.
         route.Version = Guid.NewGuid();
+        if (rideId == null) await tools.RidePublishedAsync(ride, ct);
         await SaveChangeAsync(ride, ct);
         return ride.Id;
     }
@@ -180,6 +193,63 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
         await SaveChangeAsync(ride, ct);
     }
 
+    public async Task<WeatherForecast?> WeatherAsync(int id, int riderId, CancellationToken ct)
+    {
+        var ride = await db.VisibleRides(riderId).AsNoTracking().Where(x => x.Id == id)
+            .Select(x => new { x.Status, x.StartsAt, x.Route.PathJson,
+                CanSeePath = x.Route.Visibility == RouteVisibility.Public || x.OrganizerId == riderId
+                    || x.Participants.Any(p => p.RiderId == riderId && p.Status == ParticipationStatus.Accepted) })
+            .SingleOrDefaultAsync(ct) ?? throw ServiceException.Missing("Ride not found.");
+        if (ride.Status != RideStatus.Scheduled || !ride.CanSeePath) return null;
+        return await weather.GetAsync(RouteService.ReadPath(ride.PathJson).Geometry[0], ride.StartsAt, ct);
+    }
+
+    public async Task<IReadOnlyList<AttendanceResponse>> AttendanceAsync(int id, int riderId, CancellationToken ct)
+    {
+        var ride = await OrganizerRideAsync(id, riderId, ct);
+        return await db.Participations.AsNoTracking().Where(x => x.RideId == ride.Id
+            && x.Status == ParticipationStatus.Accepted)
+            .OrderBy(x => x.Rider.DisplayName).ThenBy(x => x.RiderId)
+            .Select(x => new AttendanceResponse(x.RiderId, x.Rider.DisplayName, x.Attended)).ToListAsync(ct);
+    }
+
+    public async Task CompleteAsync(int id, int riderId, AttendanceRequest request, CancellationToken ct)
+    {
+        var ride = await OrganizerRideAsync(id, riderId, ct);
+        if (ride.Status != RideStatus.Scheduled || ride.StartsAt > Now)
+            throw ServiceException.Conflict("Only a started, scheduled ride can be completed.");
+        var selected = request.AttendedRiderIds.ToHashSet();
+        var accepted = ride.Participants.Where(x => x.Status == ParticipationStatus.Accepted).ToList();
+        if (!selected.IsSubsetOf(accepted.Select(x => x.RiderId)))
+            throw ServiceException.Invalid("Only accepted participants can be marked present.");
+        foreach (var participant in accepted)
+            participant.Attended = selected.Contains(participant.RiderId);
+        ride.Status = RideStatus.Completed;
+        await SaveChangeAsync(ride, ct);
+    }
+
+    public async Task<PageResult<VerifiedReviewResponse>> VerifiedReviewsAsync(int id, int riderId, PageQuery page, CancellationToken ct)
+    {
+        if (!await db.VisibleRides(riderId).AnyAsync(x => x.Id == id, ct)) throw ServiceException.Missing("Ride not found.");
+        return await db.VerifiedReviews.AsNoTracking().Where(x => x.RideId == id && x.Rider.IsActive
+            && !db.BlockedPeers(riderId).Contains(x.RiderId))
+            .OrderByDescending(x => x.CreatedAt).ThenBy(x => x.RiderId)
+            .Select(x => new VerifiedReviewResponse(x.RiderId, x.Rider.DisplayName, x.Stars, x.Review, x.CreatedAt))
+            .ToPageAsync(page, ct);
+    }
+
+    public async Task ReviewAsync(int id, int riderId, RouteRatingRequest request, CancellationToken ct)
+    {
+        if (!await db.VisibleRides(riderId).AnyAsync(x => x.Id == id && x.Status == RideStatus.Completed
+            && x.Participants.Any(p => p.RiderId == riderId && p.Attended), ct))
+            throw ServiceException.Forbidden("A completed ride and confirmed attendance are required.");
+        db.VerifiedReviews.Add(new VerifiedReview { RideId = id, RiderId = riderId,
+            Stars = request.Stars, Review = request.Review?.Trim(), CreatedAt = Now });
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation())
+        { throw ServiceException.Conflict("You have already reviewed this ride."); }
+    }
+
     private async Task<GroupRide> TrackedRideAsync(int rideId, int riderId, CancellationToken ct) =>
         await db.VisibleRides(riderId).Include(x => x.Participants).SingleOrDefaultAsync(x => x.Id == rideId, ct)
         ?? throw ServiceException.Missing("Ride not found.");
@@ -213,6 +283,19 @@ public sealed class RideService(MotobuddyDbContext db, TimeProvider clock)
     private async Task SaveChangeAsync(GroupRide ride, CancellationToken ct)
     {
         ride.Version = Guid.NewGuid();
+        var notices = db.ChangeTracker.Entries<RiderNotification>().Where(x => x.State == EntityState.Added).ToList();
+        if (notices.Count > 0)
+        {
+            var ids = notices.Select(x => x.Entity.RiderId).Distinct().ToArray();
+            var preferences = await db.Preferences.AsNoTracking().Where(x => ids.Contains(x.RiderId))
+                .ToDictionaryAsync(x => x.RiderId, ct);
+            foreach (var entry in notices)
+            {
+                if (preferences.TryGetValue(entry.Entity.RiderId, out var prefs)
+                    && (entry.Entity.Type is "rideUpdated" or "rideCancelled" ? !prefs.RideChanges : !prefs.RideRegistration))
+                    entry.State = EntityState.Detached;
+            }
+        }
         try
         {
             await db.SaveChangesAsync(ct);

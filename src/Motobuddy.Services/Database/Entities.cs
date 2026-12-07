@@ -29,6 +29,9 @@ public sealed class Category
 public sealed class MotorcycleRoute
 {
     public int Id { get; set; }
+    public int? SourceRouteId { get; set; }
+    public MotorcycleRoute? SourceRoute { get; set; }
+    public DateTime? PublishedAt { get; set; }
     public int AuthorId { get; set; }
     public Rider Author { get; set; } = null!;
     public required string Name { get; set; }
@@ -99,6 +102,7 @@ public sealed class Participation
     public int RiderId { get; set; }
     public Rider Rider { get; set; } = null!;
     public ParticipationStatus Status { get; set; }
+    public bool Attended { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
 

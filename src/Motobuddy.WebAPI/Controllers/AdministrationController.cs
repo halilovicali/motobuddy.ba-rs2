@@ -104,7 +104,7 @@ public sealed class AdministrationController(AdminService admin, SupportService 
     }
 
     [HttpGet("announcements")]
-    public async Task<IActionResult> Announcements(CancellationToken ct) => Ok(await support.AnnouncementsAsync(null, ct));
+    public async Task<IActionResult> Announcements(CancellationToken ct) => Ok(await support.AnnouncementsAsync(null, null, ct));
 
     [HttpPost("announcements/preview")]
     public IActionResult Preview(PublishAnnouncement request) => Ok(support.Preview(request));

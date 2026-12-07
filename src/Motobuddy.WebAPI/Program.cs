@@ -46,6 +46,12 @@ builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<RouteService>();
 builder.Services.AddScoped<RideService>();
 builder.Services.AddScoped<CommunityService>();
+builder.Services.AddScoped<RiderToolsService>();
+builder.Services.AddHttpClient<WeatherService>(client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["Weather:BaseUrl"] ?? "https://api.open-meteo.com/");
+    client.Timeout = TimeSpan.FromSeconds(8);
+});
 builder.Services.AddScoped<AdminService>();
 builder.Services.AddScoped<SupportService>();
 builder.Services.AddScoped<NotificationService>();

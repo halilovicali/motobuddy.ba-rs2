@@ -46,12 +46,12 @@ Each checkbox names the corresponding item from the [RS2 submission](motobuddy.b
 
 ### 4. Route tools and ride follow-up
 
-- [ ] **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Save route and ride searches and notify riders when newly published items match.
-- [ ] **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Add notification preferences for ride registration, event changes, messages, saved searches, and system announcements.
-- [ ] **Mobilna 12 — GPX uvoz, izvoz i kloniranje ruta (pp. 14–15)** — Add GPX import with preview and visibility confirmation, GPX export, and private clones linked to their source routes.
-- [ ] **Mobilna 13 — Vremenska prognoza i upozorenja o stanju rute (p. 15)** — Show available weather forecasts for upcoming rides.
-- [ ] **Mobilna 13 — Vremenska prognoza i upozorenja o stanju rute (p. 15)** — Let riders submit and report temporary road-condition alerts with expiration dates.
-- [ ] **Mobilna 14 — Evidencija učešća i recenzija nakon vožnje (pp. 15–16)** — Let organizers confirm attendance and allow one verified route review per rider per ride.
+- [x] **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Save route and ride searches and notify riders when newly published items match.
+- [x] **Mobilna 11 — Sačuvane pretrage i korisnička obavještenja (p. 14)** — Add notification preferences for ride registration, event changes, messages, saved searches, and system announcements.
+- [x] **Mobilna 12 — GPX uvoz, izvoz i kloniranje ruta (pp. 14–15)** — Add GPX import with preview and visibility confirmation, GPX export, and private clones linked to their source routes.
+- [x] **Mobilna 13 — Vremenska prognoza i upozorenja o stanju rute (p. 15)** — Show available weather forecasts for upcoming rides.
+- [x] **Mobilna 13 — Vremenska prognoza i upozorenja o stanju rute (p. 15)** — Let riders submit and report temporary road-condition alerts with expiration dates.
+- [x] **Mobilna 14 — Evidencija učešća i recenzija nakon vožnje (pp. 15–16)** — Let organizers confirm attendance and allow one verified route review per rider per ride.
 
 ### 5. Recommendations and model administration
 
@@ -82,7 +82,7 @@ export Jwt__Key="$(openssl rand -hex 32)"
 dotnet run --project src/Motobuddy.WebAPI
 ```
 
-The local database is created beside the API project. Existing SQLite databases gain the community and administration tables on startup and retain their accounts, routes, and rides.
+The local database is created beside the API project. Existing SQLite databases gain the community, administration, and rider tool tables on startup and retain their accounts, routes, and rides.
 
 In Swagger, register a rider and call the login endpoint. Paste the returned `accessToken` into **Authorize**. Use the seeded categories to plan and save a route, then create a ride. A second rider can request a spot or join directly, depending on the ride's approval mode.
 
@@ -104,6 +104,16 @@ Use **Routes** to find routes or tap the map to plan one. Use **Rides** to sched
 Use **Home** to see recent public routes, upcoming rides, and posts from people you follow. Open **Find riders** to follow someone or start a direct conversation. **Messages** shows your direct conversations. Open **Discussion** from a public route or ride to comment or react. An organizer or accepted participant can open **Ride chat** from the ride details.
 
 Blocking removes follows in both directions and hides direct messages and the other rider's content. Unblocking restores access to their available content and message history. Follows can be added again manually. Only organizers and currently accepted participants can view ride chat. Messages stay in the ride's history after a rider leaves, subject to blocking and moderation. The flag on a received message submits a report for moderation.
+
+### Route tools and ride follow-up
+
+Use **Filters → Save search** from **Routes** or **Rides**. **Profile → Saved searches** reopens the filter combination. The notification bell shows new matches, and **Profile → Notification preferences** controls ride registration, event changes, messages, saved searches, and system announcements.
+
+Use **Import GPX** from **Routes** to review a route or a continuous track before selecting its visibility and saving it. GPX import accepts a single route or continuous track, up to 2 MB and 20,000 points. A file without usable timestamps receives a duration estimate based on 45 km/h. Route details offer GPX export and, for public routes, a private clone linked to the original. [GPX format](https://topografix.com/GPX/1/1/)
+
+**Road alerts** on a public route lets riders post temporary conditions and report alerts for moderation. Upcoming ride details show an hourly forecast at the route start when the route is visible to the viewer and the ride is within seven days. The API uses Open-Meteo by default and accepts an alternate endpoint through `Weather__BaseUrl`. [Open-Meteo forecast documentation](https://open-meteo.com/en/docs)
+
+After a ride starts, the organizer can complete it and select the accepted riders who attended. Confirmed attendees can leave one verified route review per ride. The ride and route details show these reviews.
 
 ### Rider reports and support
 
@@ -131,4 +141,4 @@ dotnet build
 python3 tests/core_smoke.py
 ```
 
-The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation. It also exercises administrator authorization, account safeguards, ride cancellation before route removal, report merging, support-note privacy, announcements, settings, and CSV export.
+The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation. It also exercises administrator authorization, account safeguards, ride cancellation before route removal, report merging, support-note privacy, announcements, settings, CSV export, notification preferences, saved search matches, GPX round trips, forecast mapping, road alert expiration, attendance, and verified reviews.

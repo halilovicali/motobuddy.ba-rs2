@@ -9,7 +9,7 @@ using Motobuddy.Services.Database;
 namespace Motobuddy.Services.Services;
 
 public sealed class RouteService(
-    MotobuddyDbContext db, CategoryService categories, OsrmRoutingService routing, TimeProvider clock)
+    MotobuddyDbContext db, CategoryService categories, OsrmRoutingService routing, RiderToolsService tools, TimeProvider clock)
 {
     public Task<PageResult<RouteSummary>> SearchAsync(int riderId, RouteSearch filter, CancellationToken ct)
     {
@@ -56,7 +56,9 @@ public sealed class RouteService(
             ?? throw ServiceException.Missing("Route not found.");
         var stored = await routes.Select(x => new
         {
-            x.Description, x.PathJson, IsFavorite = x.Favorites.Any(y => y.RiderId == riderId)
+            x.Description, x.PathJson,
+            SourceRouteId = db.VisibleRoutes(riderId).Any(source => source.Id == x.SourceRouteId) ? x.SourceRouteId : null,
+            IsFavorite = x.Favorites.Any(y => y.RiderId == riderId)
         }).SingleOrDefaultAsync(ct) ?? throw ServiceException.Missing("Route not found.");
 
         var myRating = await db.Ratings.AsNoTracking()
@@ -66,10 +68,37 @@ public sealed class RouteService(
             .Where(x => x.RouteId == routeId && x.Status == RideStatus.Scheduled && x.StartsAt > clock.GetUtcNow().UtcDateTime)
             .OrderBy(x => x.StartsAt).ThenBy(x => x.Id).Take(20)
             .Select(RideService.SummaryFor(riderId)).ToListAsync(ct);
-        return new(summary, stored.Description, ReadPath(stored.PathJson), stored.IsFavorite, myRating, upcoming);
+        return new(summary, stored.Description, ReadPath(stored.PathJson), stored.IsFavorite, myRating, upcoming, stored.SourceRouteId);
     }
 
-    public async Task<int> SaveAsync(int? routeId, int riderId, RouteRequest request, CancellationToken ct)
+    public Task<int> SaveAsync(int? routeId, int riderId, RouteRequest request, CancellationToken ct) =>
+        SaveRouteAsync(routeId, riderId, request, null, ct);
+
+    public Task<int> ImportAsync(int riderId, GpxImportRequest request, CancellationToken ct) =>
+        SaveRouteAsync(null, riderId, request.Route, GpxService.Parse(request.Gpx).Path, ct);
+
+    public async Task<int> CloneAsync(int id, int riderId, CancellationToken ct)
+    {
+        var source = await RequireVisibleAsync(id, riderId, ct);
+        if (source.Visibility != RouteVisibility.Public) throw ServiceException.Missing("Public route not found.");
+        var clone = new MotorcycleRoute { AuthorId = riderId, SourceRouteId = id, Name = source.Name,
+            Region = source.Region, Description = source.Description, Visibility = RouteVisibility.Private,
+            StyleId = source.StyleId, SurfaceId = source.SurfaceId, DifficultyId = source.DifficultyId,
+            PathJson = source.PathJson, DurationSeconds = source.DurationSeconds,
+            DistanceMeters = source.DistanceMeters, CreatedAt = clock.GetUtcNow().UtcDateTime };
+        db.Routes.Add(clone);
+        await db.SaveChangesAsync(ct);
+        return clone.Id;
+    }
+
+    public async Task<byte[]> ExportAsync(int id, int riderId, CancellationToken ct)
+    {
+        var route = await RequireVisibleAsync(id, riderId, ct);
+        return GpxService.Export(route.Name, ReadPath(route.PathJson));
+    }
+
+    private async Task<int> SaveRouteAsync(int? routeId, int riderId, RouteRequest request,
+        PlannedPath? importedPath, CancellationToken ct)
     {
         MotorcycleRoute? route = null;
         if (routeId is int id)
@@ -83,9 +112,9 @@ public sealed class RouteService(
         }
 
         var currentPath = route is null ? null : ReadPath(route.PathJson);
-        var path = currentPath is not null && currentPath.Waypoints.SequenceEqual(request.Waypoints)
+        var path = importedPath ?? (currentPath is not null && currentPath.Waypoints.SequenceEqual(request.Waypoints)
             ? currentPath
-            : await routing.PlanAsync(request.Waypoints, ct);
+            : await routing.PlanAsync(request.Waypoints, ct));
         await categories.ValidateRouteCategoriesAsync(request, route, ct);
 
         if (route is null)
@@ -98,6 +127,7 @@ public sealed class RouteService(
             db.Routes.Add(route);
         }
 
+        var publish = route.Visibility != RouteVisibility.Public && request.Visibility == RouteVisibility.Public;
         route.Name = request.Name.Trim();
         route.Region = request.Region.Trim();
         route.Description = request.Description?.Trim();
@@ -109,6 +139,11 @@ public sealed class RouteService(
         route.DistanceMeters = path.DistanceMeters;
         route.DurationSeconds = path.DurationSeconds;
         route.Version = Guid.NewGuid();
+        if (publish)
+        {
+            route.PublishedAt = clock.GetUtcNow().UtcDateTime;
+            await tools.RoutePublishedAsync(route, ct);
+        }
         await db.SaveChangesAsync(ct);
         return route.Id;
     }
@@ -120,6 +155,16 @@ public sealed class RouteService(
                 && x.Rider.IsActive && !db.BlockedPeers(riderId).Contains(x.RiderId))
             .OrderByDescending(x => x.UpdatedAt).ThenBy(x => x.RiderId)
             .Select(ToRating).ToPageAsync(page, ct);
+    }
+
+    public async Task<PageResult<VerifiedReviewResponse>> VerifiedReviewsAsync(int routeId, int riderId, PageQuery page, CancellationToken ct)
+    {
+        await RequireVisibleAsync(routeId, riderId, ct);
+        return await db.VerifiedReviews.AsNoTracking().Where(x => x.Ride.RouteId == routeId && x.Rider.IsActive
+            && !db.BlockedPeers(riderId).Contains(x.RiderId) && db.VisibleRides(riderId).Any(ride => ride.Id == x.RideId))
+            .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.RideId).ThenBy(x => x.RiderId)
+            .Select(x => new VerifiedReviewResponse(x.RiderId, x.Rider.DisplayName, x.Stars, x.Review, x.CreatedAt))
+            .ToPageAsync(page, ct);
     }
 
     public async Task RateAsync(int routeId, int riderId, RouteRatingRequest request, CancellationToken ct)

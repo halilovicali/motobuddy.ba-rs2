@@ -5,6 +5,7 @@ import 'help.dart';
 import 'discussion.dart';
 import 'messages.dart';
 import 'route_map.dart';
+import 'rider_tools_ui.dart';
 import 'widgets.dart';
 
 class RidesView extends StatefulWidget {
@@ -18,28 +19,57 @@ class RidesView extends StatefulWidget {
 
 class _RidesViewState extends State<RidesView> {
   int revision = 0;
+  Map<String, String> filters = {};
+
+  Future<void> editFilters() async {
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => _RideFilters(filters),
+    );
+    if (result != null && mounted)
+      setState(() {
+        filters = result;
+        revision++;
+      });
+  }
 
   @override
   Widget build(BuildContext context) => Column(
     children: [
       Padding(
         padding: const EdgeInsets.all(12),
-        child: FilledButton.icon(
-          icon: const Icon(Icons.add),
-          label: const Text('Schedule ride'),
-          onPressed: () async {
-            final saved = await Navigator.of(context).push<bool>(
-              MaterialPageRoute(builder: (_) => RideEditor(widget.api)),
-            );
-            if (saved == true && mounted) setState(() => revision++);
-          },
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton(
+              onPressed: editFilters,
+              child: Text(
+                filters.isEmpty ? 'Filters' : 'Filters (${filters.length})',
+              ),
+            ),
+            OutlinedButton(
+              onPressed: () => saveSearch(context, widget.api, 'ride', filters),
+              child: const Text('Save search'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.add),
+              label: const Text('Schedule ride'),
+              onPressed: () async {
+                final saved = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(builder: (_) => RideEditor(widget.api)),
+                );
+                if (saved == true && mounted) setState(() => revision++);
+              },
+            ),
+          ],
         ),
       ),
       Expanded(
         child: RideEntries(
           widget.api,
           widget.riderId,
-          'rides',
+          Uri(path: 'rides', queryParameters: filters).toString(),
           key: ValueKey(revision),
         ),
       ),
@@ -266,6 +296,60 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                 ),
             ],
           ),
+          if (canChange &&
+              (ride['routeId'] != null || participation == 'Accepted'))
+            RideWeather(widget.api, widget.id),
+          if (own && !canChange && ride['status'] != 'Cancelled')
+            OutlinedButton(
+              onPressed: () async {
+                final saved = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => AttendanceScreen(
+                      widget.api,
+                      widget.id,
+                      completed: ride['status'] == 'Completed',
+                    ),
+                  ),
+                );
+                if (saved == true && mounted) refresh();
+              },
+              child: Text(
+                ride['status'] == 'Completed'
+                    ? 'View attendance'
+                    : 'Complete ride and confirm attendance',
+              ),
+            ),
+          if (ride['status'] == 'Completed') ...[
+            if (details['attended'] == true && details['hasReviewed'] != true)
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final review = await showDialog<Json>(
+                          context: context,
+                          builder: (_) => const RatingDialog(null),
+                        );
+                        if (review != null && mounted)
+                          await change(
+                            'verified-reviews',
+                            'POST',
+                            body: review,
+                          );
+                      },
+                child: const Text('Leave a verified route review'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => VerifiedReviewsScreen(
+                    widget.api,
+                    '$endpoint/verified-reviews',
+                  ),
+                ),
+              ),
+              child: const Text('Verified route reviews'),
+            ),
+          ],
           if (ride['routeId'] != null || participation == 'Accepted') ...[
             if (path == null)
               OutlinedButton(
@@ -540,5 +624,76 @@ class _RideEditorState extends State<RideEditor> {
       ),
       retry: () => setState(() => routes = loadRoutes()),
     ),
+  );
+}
+
+class _RideFilters extends StatefulWidget {
+  const _RideFilters(this.filters);
+  final Map<String, String> filters;
+  @override
+  State<_RideFilters> createState() => _RideFiltersState();
+}
+
+class _RideFiltersState extends State<_RideFilters> {
+  late final name = TextEditingController(text: widget.filters['name']);
+  late final region = TextEditingController(text: widget.filters['region']);
+  late var pace = widget.filters['pace'] ?? '';
+  late bool space = widget.filters['hasSpace'] == 'true';
+
+  @override
+  void dispose() {
+    name.dispose();
+    region.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Filter rides'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FormFieldText(name, 'Ride title', required: false, limit: 100),
+        FormFieldText(
+          region,
+          'Public route region',
+          required: false,
+          limit: 80,
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: pace,
+          decoration: const InputDecoration(labelText: 'Pace'),
+          items: [
+            for (final value in ['', 'Relaxed', 'Moderate', 'Brisk'])
+              DropdownMenuItem(
+                value: value,
+                child: Text(value.isEmpty ? 'Any' : value),
+              ),
+          ],
+          onChanged: (value) => pace = value!,
+        ),
+        SwitchListTile(
+          title: const Text('Has open spaces'),
+          value: space,
+          onChanged: (value) => setState(() => space = value),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context, <String, String>{}),
+        child: const Text('Clear'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, <String, String>{
+          if (name.text.trim().isNotEmpty) 'name': name.text.trim(),
+          if (region.text.trim().isNotEmpty) 'region': region.text.trim(),
+          if (pace.isNotEmpty) 'pace': pace,
+          if (space) 'hasSpace': 'true',
+        }),
+        child: const Text('Apply'),
+      ),
+    ],
   );
 }

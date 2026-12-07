@@ -8,7 +8,7 @@ using Motobuddy.Services.Database;
 
 namespace Motobuddy.Services.Services;
 
-public sealed class CommunityService(MotobuddyDbContext db, TimeProvider clock)
+public sealed class CommunityService(MotobuddyDbContext db, RiderToolsService tools, TimeProvider clock)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -161,6 +161,7 @@ public sealed class CommunityService(MotobuddyDbContext db, TimeProvider clock)
             await ThreadAsync(riderId, kind, id, ct);
             db.Messages.Add(new RiderMessage { SenderId = riderId, RecipientId = kind == "direct" ? id : null,
                 RideId = kind == "ride" ? id : null, Text = request.Text.Trim(), CreatedAt = Now });
+            await tools.MessageNoticesAsync(riderId, kind, id, ct);
         }, ct);
 
     public Task ReportAsync(int riderId, string kind, int id, int messageId, MessageReportRequest request, CancellationToken ct) =>
@@ -183,6 +184,13 @@ public sealed class CommunityService(MotobuddyDbContext db, TimeProvider clock)
                 case "route":
                 case "ride":
                     await RequireContentAsync(riderId, Target.Parse(report.Target, report.TargetId), ct);
+                    break;
+                case "roadAlert":
+                    var alert = await db.RoadAlerts.AsNoTracking().SingleOrDefaultAsync(x =>
+                        x.Id == report.TargetId && x.RiderId != riderId && !x.IsHidden && x.Rider.IsActive
+                        && !db.BlockedPeers(riderId).Contains(x.RiderId), ct)
+                        ?? throw ServiceException.Missing("Road alert not found.");
+                    await RequireContentAsync(riderId, new Target(alert.RouteId, null), ct);
                     break;
                 case "comment":
                     var comment = await db.Comments.AsNoTracking().SingleOrDefaultAsync(x =>
@@ -258,8 +266,8 @@ public sealed class CommunityService(MotobuddyDbContext db, TimeProvider clock)
     }
 
     private static IQueryable<FeedEntry> RouteEntries(IQueryable<MotorcycleRoute> routes) =>
-        routes.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Take(20)
-            .Select(x => new FeedEntry("route", x.Id, x.Name, x.AuthorId, x.Author.DisplayName, x.CreatedAt));
+        routes.OrderByDescending(x => x.PublishedAt ?? x.CreatedAt).ThenByDescending(x => x.Id).Take(20)
+            .Select(x => new FeedEntry("route", x.Id, x.Name, x.AuthorId, x.Author.DisplayName, x.PublishedAt ?? x.CreatedAt));
 
     private static IQueryable<FeedEntry> RideEntries(IQueryable<GroupRide> rides, bool upcoming) =>
         (upcoming ? rides.OrderBy(x => x.StartsAt) : rides.OrderByDescending(x => x.CreatedAt))
