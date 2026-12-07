@@ -36,6 +36,10 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
     public DbSet<RoadAlert> RoadAlerts => Set<RoadAlert>();
     public DbSet<VerifiedReview> VerifiedReviews => Set<VerifiedReview>();
 
+    public DbSet<RecommendationFeedback> RecommendationFeedback => Set<RecommendationFeedback>();
+    public DbSet<RecommendationVersion> RecommendationVersions => Set<RecommendationVersion>();
+    public DbSet<RecommendationDeployment> RecommendationDeployments => Set<RecommendationDeployment>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
@@ -141,6 +145,21 @@ public sealed class MotobuddyDbContext(DbContextOptions<MotobuddyDbContext> opti
         model.Entity<RoadAlert>().HasIndex(x => new { x.RouteId, x.ExpiresAt });
         model.Entity<VerifiedReview>().HasKey(x => new { x.RideId, x.RiderId });
         model.Entity<VerifiedReview>().Property(x => x.Review).HasMaxLength(1000);
+
+        var feedback = model.Entity<RecommendationFeedback>();
+        feedback.HasKey(x => new { x.RiderId, x.Kind, x.ItemId });
+        feedback.Property(x => x.Kind).HasMaxLength(10);
+        feedback.HasOne<Rider>().WithMany().HasForeignKey(x => x.RiderId);
+        feedback.HasOne<MotorcycleRoute>().WithMany().HasForeignKey(x => x.RouteId);
+
+        var version = model.Entity<RecommendationVersion>();
+        version.Property(x => x.Status).HasMaxLength(15);
+        version.Property(x => x.Failure).HasMaxLength(500);
+        version.HasIndex(x => new { x.Status, x.Id });
+
+        var deployment = model.Entity<RecommendationDeployment>();
+        deployment.Property(x => x.Id).ValueGeneratedNever();
+        deployment.HasData(new { Id = 1 });
 
         foreach (var foreignKey in model.Model.GetEntityTypes().SelectMany(x => x.GetForeignKeys()))
             foreignKey.DeleteBehavior = DeleteBehavior.Restrict;

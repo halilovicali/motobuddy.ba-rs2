@@ -106,6 +106,25 @@ def check(base, database):
     first, first_id = register("first")
     second, second_id = register("second")
     admin = login("admin@example.test")["accessToken"]
+    recommendation_admin = "/api/admin/recommendations"
+    recommendations = "/api/recommendations"
+
+    def train():
+        version = api("POST", recommendation_admin + "/train", token=admin, expect=202)[1]
+        for _ in range(120):
+            dashboard = api("GET", recommendation_admin, token=admin)[1]
+            current = next(row for row in dashboard["versions"] if row["id"] == version["id"])
+            if current["status"] in {"Validated", "Failed"}:
+                return current
+            sleep(.25)
+        raise AssertionError("Training did not finish")
+
+    api("GET", recommendation_admin, token=first, expect=403)
+    api("POST", recommendation_admin + "/train", token=first, expect=403)
+    failed_model = train()
+    assert failed_model["status"] == "Failed" and failed_model["rmse"] is None
+    assert api("GET", recommendation_admin, token=admin)[1]["activeVersion"] is None
+    api("PUT", f"{recommendation_admin}/{failed_model['id']}/activate", token=admin, expect=409)
     api("PUT", "/api/accounts/me", {"displayName": "First Rider", "motorcycleType": "Touring"},
         token=first)
     api("GET", "/api/categories/admin", token=first, expect=403)
@@ -435,6 +454,77 @@ def check(base, database):
     api("POST", ride_url + "/verified-reviews", review, second, 204)
     api("POST", ride_url + "/verified-reviews", review, second, 409)
     assert api("GET", imported_path + "/verified-reviews", token=first)[1]["items"][0]["stars"] == 5
+
+
+    def training_route(name, region="Sarajevo", visibility="Public"):
+        return api("POST", "/api/routes", {**route, "name": name, "region": region,
+                   "visibility": visibility}, organizer, 201)[1]["route"]["id"]
+
+    a = training_route("Matrix route A")
+    b = training_route("Matrix route B")
+    c = training_route("Matrix route C")
+    private_model_route = training_route("Private matrix route", visibility="Private")
+    for rider_token, interactions in ((first, [(a, 5), (b, 4)]),
+                                      (second, [(a, 4), (b, 5), (c, 5)]),
+                                      (admin, [(a, 3), (b, 4), (c, 3)])):
+        for route_id, stars in interactions:
+            api("PUT", f"/api/routes/{route_id}/rating", {"stars": stars}, rider_token, 204)
+    api("PUT", f"/api/routes/{b}/favorite", token=first, expect=204)
+    api("PUT", f"/api/community/content/route/{c}/reaction", token=second, expect=204)
+    eligible_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Eligible matrix ride",
+        "capacity": 4, "approval": "Open"}, organizer, 201)[1]["ride"]["id"]
+    full_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Full matrix ride",
+        "capacity": 1, "approval": "Open"}, organizer, 201)[1]["ride"]["id"]
+    api("POST", f"/api/rides/{full_ride}/registration", token=second)
+    cancelled_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Cancelled matrix ride"},
+                         organizer, 201)[1]["ride"]["id"]
+    api("POST", f"/api/rides/{cancelled_ride}/cancel", token=organizer, expect=204)
+    private_model_ride = api("POST", "/api/rides", {**ride, "routeId": private_model_route, "title": "Private matrix ride"},
+                             organizer, 201)[1]["ride"]["id"]
+    fallback = api("GET", recommendations, token=first)[1]
+    assert fallback["modelVersion"] is None
+    assert any(x["id"] == c and x["basis"] == "popular" and x["predictedInterest"] is None for x in fallback["routes"])
+    assert private_model_route not in {x["id"] for x in fallback["routes"]}
+    assert not {private_model_ride, full_ride, cancelled_ride} & {x["id"] for x in fallback["rides"]}
+
+    model = train()
+    assert model["status"] == "Validated", model
+    assert model["evaluationPairs"] > 0 and model["trainingPairs"] > model["evaluationPairs"]
+    assert model["rmse"] is not None and model["mae"] is not None and model["baselineRmse"] is not None
+    assert api("GET", recommendation_admin, token=admin)[1]["activeVersion"] is None
+    activate = f"{recommendation_admin}/{model['id']}/activate"
+    api("PUT", activate, token=first, expect=403)
+    api("PUT", activate, token=admin, expect=204)
+    personalized = api("GET", recommendations, token=first)[1]
+    assert personalized["modelVersion"] == model["id"]
+    assert any(x["id"] == c and x["basis"] == "model" and 1 <= x["predictedInterest"] <= 5
+               for x in personalized["routes"]), personalized
+    assert any(x["id"] == eligible_ride and x["basis"] == "model" for x in personalized["rides"])
+    assert set(x["id"] for x in personalized["routes"]).isdisjoint({a, b, private_model_route})
+    api("PUT", f"/api/admin/content/route/{c}", {"action": "Hide", "reason": "Test model visibility"}, admin, 204)
+    hidden = api("GET", recommendations, token=first)[1]
+    assert all(x["routeId"] != c for x in hidden["routes"] + hidden["rides"])
+    api("PUT", f"/api/admin/content/route/{c}", {"action": "Restore", "reason": "Visibility tested"}, admin, 204)
+    api("PUT", f"/api/community/riders/{organizer_id}/block", token=first, expect=204)
+    assert api("GET", recommendations, token=first)[1]["routes"] == []
+    api("DELETE", f"/api/community/riders/{organizer_id}/block", token=first, expect=204)
+
+    api("PUT", f"{recommendations}/ride/{eligible_ride}/dismiss", token=first, expect=204)
+    after_dismiss = api("GET", recommendations, token=first)[1]
+    assert any(x["id"] == c for x in after_dismiss["routes"])
+    assert all(x["id"] != eligible_ride for x in after_dismiss["rides"])
+    api("PUT", f"{recommendations}/route/{c}/dismiss", token=first, expect=204)
+    api("PUT", f"{recommendations}/route/{c}/dismiss", token=first, expect=204)
+    assert all(x["id"] != c for x in api("GET", recommendations, token=first)[1]["routes"])
+    assert api("GET", f"/api/routes/{c}", token=first)[1]["route"]["id"] == c
+
+    replacement = train()
+    assert replacement["status"] == "Validated" and replacement["interactionCount"] > model["interactionCount"]
+    assert api("GET", recommendation_admin, token=admin)[1]["activeVersion"] == model["id"]
+    api("PUT", f"{recommendation_admin}/{replacement['id']}/activate", token=admin, expect=204)
+    assert api("GET", recommendation_admin, token=admin)[1]["activeVersion"] == replacement["id"]
+    api("PUT", activate, token=admin, expect=204)
+    assert api("GET", recommendation_admin, token=admin)[1]["activeVersion"] == model["id"]
 
 
 def main():

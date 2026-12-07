@@ -29,6 +29,10 @@ public static class DevelopmentDatabase
             "SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'table' AND name = 'VerifiedReviews'").SingleAsync(ct);
         if (hasRiderTools == 0)
             await ApplyAsync(db, new RiderTools(), ct);
+        var hasRecommendations = await db.Database.SqlQueryRaw<int>(
+            "SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'table' AND name = 'RecommendationVersions'").SingleAsync(ct);
+        if (hasRecommendations == 0)
+            await ApplyAsync(db, new RouteRecommendations(), ct);
         await transaction.CommitAsync(ct);
     }
 

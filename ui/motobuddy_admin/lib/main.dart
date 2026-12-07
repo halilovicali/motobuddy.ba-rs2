@@ -4,6 +4,7 @@ import 'package:motobuddy_rider/main.dart' show AuthScreen;
 import 'package:motobuddy_rider/widgets.dart';
 
 import 'admin_form.dart';
+import 'recommendation_models.dart';
 import 'save_csv.dart';
 
 void main() => runApp(const AdminApp());
@@ -72,6 +73,7 @@ class _ConsoleState extends State<Console> {
     'Support',
     'Announcements',
     'Settings',
+    'Recommendations',
   ];
   int selected = 0;
   int revision = 0;
@@ -647,6 +649,7 @@ class _ConsoleState extends State<Console> {
               Icons.support_agent,
               Icons.campaign,
               Icons.settings,
+              Icons.model_training,
             ].indexed)
               NavigationRailDestination(
                 icon: Icon(icon),
@@ -688,7 +691,7 @@ class _ConsoleState extends State<Console> {
               ),
               paged: false,
             ),
-            _ => list(
+            8 => list(
               'admin/settings',
               'No platform settings',
               (item) => row(item['key'] as String, item['value'] as String, {
@@ -696,6 +699,7 @@ class _ConsoleState extends State<Console> {
               }),
               paged: false,
             ),
+            _ => RecommendationModels(api),
           },
         ),
       ],

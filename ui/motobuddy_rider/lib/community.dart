@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'help.dart';
 import 'messages.dart';
+import 'recommendations.dart';
 import 'rides.dart';
 import 'routes.dart';
 import 'widgets.dart';
@@ -19,7 +20,11 @@ class CommunityHome extends StatefulWidget {
 class _CommunityHomeState extends State<CommunityHome> {
   late Future<Json> feed = widget.api.object('community/feed');
 
-  void reload() => setState(() => feed = widget.api.object('community/feed'));
+  int revision = 0;
+  void reload() => setState(() {
+    feed = widget.api.object('community/feed');
+    revision++;
+  });
 
   @override
   Widget build(BuildContext context) => Column(
@@ -41,6 +46,19 @@ class _CommunityHomeState extends State<CommunityHome> {
                 if (mounted) reload();
               },
             ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.explore_outlined),
+              label: const Text('Recommendations'),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        RecommendationsScreen(widget.api, widget.riderId),
+                  ),
+                );
+                if (mounted) reload();
+              },
+            ),
             IconButton(
               onPressed: reload,
               tooltip: 'Refresh feed',
@@ -55,6 +73,13 @@ class _CommunityHomeState extends State<CommunityHome> {
           (data) => ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              RecommendationSection(
+                widget.api,
+                widget.riderId,
+                take: 3,
+                key: ValueKey(revision),
+              ),
+              const SizedBox(height: 16),
               for (final (key, label, empty) in [
                 (
                   'following',
@@ -292,8 +317,12 @@ class _RiderScreenState extends State<RiderScreen> {
               TextButton(
                 onPressed: busy
                     ? null
-                    : () =>
-                          reportContent(context, widget.api, 'rider', widget.peerId),
+                    : () => reportContent(
+                        context,
+                        widget.api,
+                        'rider',
+                        widget.peerId,
+                      ),
                 child: const Text('Report'),
               ),
             ],

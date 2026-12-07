@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Motobuddy.Services.Database;
+using Motobuddy.Services.Recommendations;
 using Motobuddy.Services.Services;
 using Motobuddy.WebAPI;
 using Motobuddy.WebAPI.Filters;
@@ -47,6 +48,9 @@ builder.Services.AddScoped<RouteService>();
 builder.Services.AddScoped<RideService>();
 builder.Services.AddScoped<CommunityService>();
 builder.Services.AddScoped<RiderToolsService>();
+builder.Services.AddSingleton<ModelCache>();
+builder.Services.AddScoped<RecommendationService>();
+builder.Services.AddHostedService<RecommendationWorker>();
 builder.Services.AddHttpClient<WeatherService>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Weather:BaseUrl"] ?? "https://api.open-meteo.com/");

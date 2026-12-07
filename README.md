@@ -55,11 +55,11 @@ Each checkbox names the corresponding item from the [RS2 submission](motobuddy.b
 
 ### 5. Recommendations and model administration
 
-- [ ] **Sistem preporuke (p. 17)** and **Mobilna 14 — Evidencija učešća i recenzija nakon vožnje (pp. 15–16)** — Train an ML.NET matrix factorization model using route ratings, rider interactions, recommendation feedback, and confirmed attendance.
-- [ ] **Mobilna 9 — Preporučene rute i vožnje (p. 13)** and **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Show personalized route and ride recommendations on the recommendation screen and home feed. Filter by visibility, dismissal, availability, timing, capacity, and ride status.
-- [ ] **Mobilna 10 — Povratna informacija i objašnjenje preporuke (pp. 13–14)** — Show explanations grounded in model data and collect “Not interested” feedback.
-- [ ] **Desktop 9 — Upravljanje i nadzor ML modela preporuke (p. 8)** — Add an admin model dashboard with the active version, last training date, interaction count, and measured evaluation metrics.
-- [ ] **Desktop 9 — Upravljanje i nadzor ML modela preporuke (p. 8)** — Let authorized administrators retrain, inspect evaluation results, and activate validated versions after successful training and metric calculation.
+- [x] **Sistem preporuke (p. 17)** and **Mobilna 14 — Evidencija učešća i recenzija nakon vožnje (pp. 15–16)** — Train an ML.NET matrix factorization model using route ratings, rider interactions, recommendation feedback, and confirmed attendance.
+- [x] **Mobilna 9 — Preporučene rute i vožnje (p. 13)** and **Mobilna 2 — Početni ekran i aktivnosti zajednice (pp. 9–10)** — Show personalized route and ride recommendations on the recommendation screen and home feed. Filter by visibility, dismissal, availability, timing, capacity, and ride status.
+- [x] **Mobilna 10 — Povratna informacija i objašnjenje preporuke (pp. 13–14)** — Show explanations grounded in model data and collect “Not interested” feedback.
+- [x] **Desktop 9 — Upravljanje i nadzor ML modela preporuke (p. 8)** — Add an admin model dashboard with the active version, last training date, interaction count, and measured evaluation metrics.
+- [x] **Desktop 9 — Upravljanje i nadzor ML modela preporuke (p. 8)** — Let authorized administrators retrain, inspect evaluation results, and activate validated versions after successful training and metric calculation.
 
 Ride capacity counts accepted participants in addition to the organizer. A ride using its organizer's private route can appear in the upcoming list, while its geometry is accessible through the ride only to the organizer and accepted participants. Public ratings save one editable review per rider and route. Verified post-ride reviews are tracked separately in phase 4.
 
@@ -82,7 +82,7 @@ export Jwt__Key="$(openssl rand -hex 32)"
 dotnet run --project src/Motobuddy.WebAPI
 ```
 
-The local database is created beside the API project. Existing SQLite databases gain the community, administration, and rider tool tables on startup and retain their accounts, routes, and rides.
+The local database is created beside the API project. Existing SQLite databases gain the community, administration, rider tool, and recommendation tables on startup and retain their accounts, routes, and rides.
 
 In Swagger, register a rider and call the login endpoint. Paste the returned `accessToken` into **Authorize**. Use the seeded categories to plan and save a route, then create a ride. A second rider can request a spot or join directly, depending on the ride's approval mode.
 
@@ -134,6 +134,14 @@ Use `-d linux` on a Linux machine with the Flutter desktop build tools installed
 
 Use **Dashboard** to filter metrics by date, open the relevant records, or save a CSV. **Users**, **Routes**, and **Rides** show administrative actions and history. **Reports** shows the reported content alongside merge and decision controls. **Support** separates rider-visible replies from staff notes. **Announcements** previews the message before publication and keeps expired entries in administrative history.
 
+## Recommendations and model administration
+
+Riders can open **Recommendations** on **Home**. **Why recommended?** explains whether the item came from a model estimate or general popularity. **Not interested** removes the item from future recommendations for that rider and records feedback. A ride dismissal applies to that ride, while a route dismissal also removes rides using that route from recommendations.
+
+In the admin app, open **Recommendations** and choose **Train a new model**. Training runs in the background. The version history shows the interaction count, training and holdout pair counts, completion time, and measured RMSE and MAE. Baseline RMSE is the error of predicting the training-set mean. All errors use a 1–5 interest scale. Use **Activate this version** to deploy any validated version or roll back to an earlier one. Training never changes which version riders use.
+
+Training combines public route ratings, favorites, route and ride reactions, dismissal feedback, verified reviews, and confirmed attendance. The API averages weighted signals per rider–route pair and holds out up to roughly 20% of pairs for evaluation while retaining every evaluated rider and route in training. It then fits the deployable model on all eligible pairs. If there is too little overlap for a holdout, the version records the reason and remains unavailable for activation. New riders and routes without model evidence use visible public ratings, favorites, and recency as a fallback. [ML.NET matrix factorization](https://learn.microsoft.com/en-us/dotnet/machine-learning/tutorials/movie-recommendation)
+
 ## Verify the backend
 
 ```bash
@@ -141,4 +149,4 @@ dotnet build
 python3 tests/core_smoke.py
 ```
 
-The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation. It also exercises administrator authorization, account safeguards, ride cancellation before route removal, report merging, support-note privacy, announcements, settings, CSV export, notification preferences, saved search matches, GPX round trips, forecast mapping, road alert expiration, attendance, and verified reviews.
+The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation. It also exercises administrator authorization, account safeguards, ride cancellation before route removal, report merging, support-note privacy, announcements, settings, CSV export, notification preferences, saved search matches, GPX round trips, forecast mapping, road alert expiration, attendance, verified reviews, and the full recommendation lifecycle from sparse-data failure through actual ML.NET training, activation, feedback, visibility checks, and rollback.

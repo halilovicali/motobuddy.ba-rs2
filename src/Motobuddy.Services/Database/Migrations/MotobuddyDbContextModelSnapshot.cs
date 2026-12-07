@@ -590,6 +590,124 @@ namespace Motobuddy.Services.Database.Migrations
                     b.ToTable("Settings");
                 });
 
+            modelBuilder.Entity("Motobuddy.Services.Database.RecommendationDeployment", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ActivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("VersionId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VersionId");
+
+                    b.ToTable("RecommendationDeployments");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1
+                        });
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RecommendationFeedback", b =>
+                {
+                    b.Property<int>("RiderId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<int>("ItemId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RouteId")
+                        .HasColumnType("int");
+
+                    b.HasKey("RiderId", "Kind", "ItemId");
+
+                    b.HasIndex("RouteId");
+
+                    b.ToTable("RecommendationFeedback");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RecommendationVersion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<double?>("BaselineRmse")
+                        .HasColumnType("float");
+
+                    b.Property<int>("EvaluationPairs")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Failure")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("InteractionCount")
+                        .HasColumnType("int");
+
+                    b.Property<double?>("Mae")
+                        .HasColumnType("float");
+
+                    b.Property<byte[]>("ModelData")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RequestedBy")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RiderCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RiderIdsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<double?>("Rmse")
+                        .HasColumnType("float");
+
+                    b.Property<int>("RouteCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RouteIdsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("nvarchar(15)");
+
+                    b.Property<int>("TrainingPairs")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status", "Id");
+
+                    b.ToTable("RecommendationVersions");
+                });
+
             modelBuilder.Entity("Motobuddy.Services.Database.Rider", b =>
                 {
                     b.Property<int>("Id")
@@ -1189,6 +1307,31 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Navigation("Ride");
 
                     b.Navigation("Rider");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RecommendationDeployment", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.RecommendationVersion", "Version")
+                        .WithMany()
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Version");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RecommendationFeedback", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                        .WithMany()
+                        .HasForeignKey("RiderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Motobuddy.Services.Database.MotorcycleRoute", null)
+                        .WithMany()
+                        .HasForeignKey("RouteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.RiderBlock", b =>
