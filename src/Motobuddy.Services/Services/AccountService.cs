@@ -40,11 +40,13 @@ public sealed class AccountService(
         {
             if (rider.SuspendedUntil is DateTime until && until <= clock.GetUtcNow().UtcDateTime)
             {
-                rider.IsActive = true;
-                rider.SuspendedUntil = null;
-                await db.SaveChangesAsync(ct);
+                await db.Riders.Where(x => x.Id == rider.Id && !x.IsActive && x.SuspendedUntil == until)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(x => x.IsActive, true)
+                        .SetProperty(x => x.SuspendedUntil, (DateTime?)null), ct);
+                await db.Entry(rider).ReloadAsync(ct);
             }
-            else
+            if (!rider.IsActive)
             {
                 var notice = await db.AccountNotices.Where(x => x.RiderId == rider.Id && x.Text.StartsWith("Account action:"))
                     .OrderByDescending(x => x.Id).Select(x => x.Text).FirstOrDefaultAsync(ct);

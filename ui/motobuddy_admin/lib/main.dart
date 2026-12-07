@@ -133,6 +133,8 @@ class _ConsoleState extends State<Console> {
       if (selected == 2 || selected == 3) ...[
         const Field('authorId', 'Author ID', number: true),
         const Field('categoryId', 'Category ID', number: true),
+        const Field('region', 'Exact region'),
+        const Field('categoryName', 'Category (for example Style: Touring)'),
         const Field('minReports', 'Minimum report count', number: true),
       ],
       const Field('from', 'From (local date and time)', date: true),
@@ -220,6 +222,33 @@ class _ConsoleState extends State<Console> {
       "${rider['displayName']} (#$id)",
       "${rider['email']} · ${rider['role']} · ${rider['status']}",
       {
+        'View profile': () => showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(rider['displayName'] as String),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(rider['email'] as String),
+                Text("Motorcycle: ${rider['motorcycleType'] ?? 'Unspecified'}"),
+                Text("Interests: ${rider['interests'] ?? 'Unspecified'}"),
+                Text(
+                  "Joined ${localDate(context, rider['createdAt'] as String)}",
+                ),
+                if (rider['suspendedUntil'] case final String until)
+                  Text('Suspended until ${localDate(context, until)}'),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        ),
         'History': () => history('rider', id),
         'Change status': () => edit('Account #$id', const [
           Field(
@@ -308,6 +337,7 @@ class _ConsoleState extends State<Console> {
     return row(
       "Report #$id · $target #${report['targetId']}",
       "${report['status']} · Rider #${report['reporterId']} · ${report['reason']}"
+          "${report['mergedIntoId'] == null ? '' : ' · Merged into #${report['mergedIntoId']}'}"
           "${report['description'] == null ? '' : '\n${report['description']}'}",
       {
         'Review content': () =>
@@ -490,7 +520,7 @@ class _ConsoleState extends State<Console> {
         for (final (key, label) in [
           ('metrics', 'Overview'),
           ('regions', 'Route regions'),
-          ('categories', 'Route categories'),
+          ('categories', 'Routes and rides by category'),
           ('userGrowth', 'User growth by month'),
         ]) ...[
           Text(label, style: Theme.of(context).textTheme.titleLarge),
@@ -516,6 +546,31 @@ class _ConsoleState extends State<Console> {
                   _ => null,
                 };
                 if (status != null) next['status'] = status;
+                if (metric['filterKey'] case final String filterKey) {
+                  next[filterKey] = metric['filterValue'];
+                }
+                if (key == 'userGrowth') {
+                  final parts = (metric['name'] as String).split('-');
+                  final year = int.parse(parts[0]);
+                  final month = int.parse(parts[1]);
+                  final start = DateTime.utc(year, month);
+                  final end = DateTime.utc(
+                    year,
+                    month + 1,
+                  ).subtract(const Duration(microseconds: 1));
+                  final previousStart = DateTime.tryParse(
+                    next['from'] as String? ?? '',
+                  );
+                  final previousEnd = DateTime.tryParse(
+                    next['to'] as String? ?? '',
+                  );
+                  if (previousStart == null || previousStart.isBefore(start)) {
+                    next['from'] = start.toIso8601String();
+                  }
+                  if (previousEnd == null || previousEnd.isAfter(end)) {
+                    next['to'] = end.toIso8601String();
+                  }
+                }
                 if (destination >= 0) select(destination, next);
               },
             ),

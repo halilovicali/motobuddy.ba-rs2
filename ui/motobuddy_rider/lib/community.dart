@@ -228,11 +228,6 @@ class _RiderScreenState extends State<RiderScreen> {
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Block'),
           ),
-          TextButton(
-            onPressed: () =>
-                reportContent(context, widget.api, 'rider', widget.peerId),
-            child: const Text('Report'),
-          ),
         ],
       ),
     );
@@ -293,6 +288,13 @@ class _RiderScreenState extends State<RiderScreen> {
               TextButton(
                 onPressed: busy ? null : block,
                 child: const Text('Block'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () =>
+                          reportContent(context, widget.api, 'rider', widget.peerId),
+                child: const Text('Report'),
               ),
             ],
           ),

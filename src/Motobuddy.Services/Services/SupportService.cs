@@ -44,7 +44,9 @@ public sealed class SupportService(MotobuddyDbContext db, AdminService admin, Ti
             var reply = request.Reply?.Trim();
             var resolution = request.Resolution?.Trim();
             if (status == "Resolved" && string.IsNullOrEmpty(reply) && string.IsNullOrEmpty(resolution)
-                && !await db.TicketReplies.AnyAsync(x => x.TicketId == id && !x.Internal, ct))
+                && !await db.TicketReplies.AnyAsync(x => x.TicketId == id && !x.Internal, ct)
+                && !await db.Audit.AnyAsync(x => x.Target == "ticket" && x.TargetId == id
+                    && x.Action == "Resolved" && x.Reason != "", ct))
                 throw ServiceException.Invalid("A reply or resolution explanation is required to resolve this ticket.");
 
             AddReply(id, administrator, reply, false);

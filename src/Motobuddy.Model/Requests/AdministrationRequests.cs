@@ -25,6 +25,8 @@ public sealed class AdminFilter : PageQuery
     [StringLength(30)] public string? Status { get; set; }
     public int? AuthorId { get; set; }
     public int? CategoryId { get; set; }
+    [StringLength(80)] public string? Region { get; set; }
+    [StringLength(80)] public string? CategoryName { get; set; }
     [Range(0, int.MaxValue)] public int? MinReports { get; set; }
     public DateTimeOffset? From { get; set; }
     public DateTimeOffset? To { get; set; }

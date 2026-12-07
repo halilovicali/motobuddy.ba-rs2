@@ -34,15 +34,15 @@ Each checkbox names the corresponding item from the [RS2 submission](motobuddy.b
 
 ### 3. Flutter administration, moderation, and support
 
-- [ ] **Desktop 1 — Administratorski panel (p. 4)** — Build the desktop dashboard with real metrics, date filters, and links to the underlying records.
-- [ ] **Desktop 2 — Upravljanje korisnicima (pp. 4–5)** — Add user search, account history, suspension and deactivation with reasons, user notifications, and safeguards for administrators.
-- [ ] **Desktop 3 — Upravljanje rutama i vožnjama (p. 5)** — Add route and ride moderation with filters, hide and restore actions, and removal safeguards for routes linked to future rides.
-- [ ] **Desktop 4 — Kategorije (pp. 5–6)** — Build the desktop screens for creating, editing, and deactivating categories.
-- [ ] **Mobilna 8 — Prijave i korisnička podrška (pp. 12–13)** — Let riders report profiles, comments, routes, rides, and messages. Prevent duplicate open reports from the same rider.
-- [ ] **Desktop 8 — Prijave neprikladnog sadržaja i postavke (pp. 7–8)** — Add an admin report queue with duplicate merging, decisions, and an audit trail. Add platform settings.
-- [ ] **Desktop 6 — Korisnička podrška (pp. 6–7)** and **Mobilna 8 — Prijave i korisnička podrška (pp. 12–13)** — Add rider support tickets and admin assignment, priority, replies, internal notes, resolution, and status notifications.
-- [ ] **Desktop 7 — Obavještenja (p. 7)** — Add administrator announcements with audience selection, preview, scheduling, expiration, and history.
-- [ ] **Desktop 5 — Izvještaji i analitika (biznis report) (p. 6)** — Add date-filtered aggregate reports and export for routes, rides, participation, ratings, categories, regions, and user growth.
+- [x] **Desktop 1 — Administratorski panel (p. 4)** — Build the desktop dashboard with real metrics, date filters, and links to the underlying records.
+- [x] **Desktop 2 — Upravljanje korisnicima (pp. 4–5)** — Add user search, account history, suspension and deactivation with reasons, user notifications, and safeguards for administrators.
+- [x] **Desktop 3 — Upravljanje rutama i vožnjama (p. 5)** — Add route and ride moderation with filters, hide and restore actions, and removal safeguards for routes linked to future rides.
+- [x] **Desktop 4 — Kategorije (pp. 5–6)** — Build the desktop screens for creating, editing, and deactivating categories.
+- [x] **Mobilna 8 — Prijave i korisnička podrška (pp. 12–13)** — Let riders report profiles, comments, routes, rides, and messages. Prevent duplicate open reports from the same rider.
+- [x] **Desktop 8 — Prijave neprikladnog sadržaja i postavke (pp. 7–8)** — Add an admin report queue with duplicate merging, decisions, and an audit trail. Add platform settings.
+- [x] **Desktop 6 — Korisnička podrška (pp. 6–7)** and **Mobilna 8 — Prijave i korisnička podrška (pp. 12–13)** — Add rider support tickets and admin assignment, priority, replies, internal notes, resolution, and status notifications.
+- [x] **Desktop 7 — Obavještenja (p. 7)** — Add administrator announcements with audience selection, preview, scheduling, expiration, and history.
+- [x] **Desktop 5 — Izvještaji i analitika (biznis report) (p. 6)** — Add date-filtered aggregate reports and export for routes, rides, participation, ratings, categories, regions, and user growth.
 
 ### 4. Route tools and ride follow-up
 
@@ -82,7 +82,7 @@ export Jwt__Key="$(openssl rand -hex 32)"
 dotnet run --project src/Motobuddy.WebAPI
 ```
 
-The local database is created beside the API project. Existing Phase 1 SQLite databases gain the new community tables on startup and retain their accounts, routes, and rides.
+The local database is created beside the API project. Existing SQLite databases gain the community and administration tables on startup and retain their accounts, routes, and rides.
 
 In Swagger, register a rider and call the login endpoint. Paste the returned `accessToken` into **Authorize**. Use the seeded categories to plan and save a route, then create a ride. A second rider can request a spot or join directly, depending on the ride's approval mode.
 
@@ -105,11 +105,30 @@ Use **Home** to see recent public routes, upcoming rides, and posts from people 
 
 Blocking removes follows in both directions and hides direct messages and the other rider's content. Unblocking restores access to their available content and message history. Follows can be added again manually. Only organizers and currently accepted participants can view ride chat. Messages stay in the ride's history after a rider leaves, subject to blocking and moderation. The flag on a received message submits a report for moderation.
 
-## Verify the core
+### Rider reports and support
+
+Open **Profile → Support** to create a ticket and view replies. Under the bell icon, **Platform notices** shows account notices, support updates, and active announcements. Use **Report** on a rider profile, public route, ride, comment, or received message to send it to the moderation queue.
+
+## Run the Flutter admin app
+
+Set `MOTOBUDDY_ADMIN_EMAIL` and `MOTOBUDDY_ADMIN_PASSWORD` before the first API startup to create the administrator. If one already exists, use its account. The API keeps existing administrators when it restarts.
+
+From `ui/motobuddy_admin` with Flutter 3.50 or newer:
+
+```bash
+flutter pub get
+flutter run -d windows
+```
+
+Use `-d linux` on a Linux machine with the Flutter desktop build tools installed. For a browser preview, run `flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5174` and open [localhost:5174](http://localhost:5174). The admin app uses `http://localhost:5130` by default. For another API address, pass `--dart-define=API_BASE_URL=...`.
+
+Use **Dashboard** to filter metrics by date, open the relevant records, or save a CSV. **Users**, **Routes**, and **Rides** show administrative actions and history. **Reports** shows the reported content alongside merge and decision controls. **Support** separates rider-visible replies from staff notes. **Announcements** previews the message before publication and keeps expired entries in administrative history.
+
+## Verify the backend
 
 ```bash
 dotnet build
 python3 tests/core_smoke.py
 ```
 
-The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation.
+The smoke test starts a temporary API and uses a local OSRM fixture. It checks authentication, role enforcement, route planning and search, private route access, ride approval and cancellation, notifications, concurrent requests for the final seat, follows, comments, reactions, message reporting, and access changes caused by blocking, withdrawal, removal, or moderation. It also exercises administrator authorization, account safeguards, ride cancellation before route removal, report merging, support-note privacy, announcements, settings, and CSV export.

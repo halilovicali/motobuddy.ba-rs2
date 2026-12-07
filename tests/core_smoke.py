@@ -273,6 +273,10 @@ def check(base, database):
     api("PUT", rider_action, {"action": "Restore", "reason": "Conduct", "note": "Review complete"}, admin, 204)
     assert api("GET", f"/api/admin/history/rider/{second_id}", token=admin)[1]["total"] == 2
     assert api("GET", "/api/help/notices", token=second)[1]["total"] == 2
+    api("PUT", rider_action, suspend, admin, 204)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE Riders SET SuspendedUntil = '2026-01-01 00:00:00' WHERE Id = ?", (second_id,))
+    assert login("second@example.test")["profile"]["id"] == second_id
 
     admin_route = f"/api/admin/content/route/{first_route}"
     admin_ride = f"/api/admin/content/ride/{shared_ride}"
@@ -281,6 +285,8 @@ def check(base, database):
     api("GET", f"/api/rides/{shared_ride}", token=second, expect=404)
     api("PUT", admin_ride, {"action": "Restore", "reason": "Review complete"}, admin, 204)
     assert api("GET", "/api/admin/content/ride?status=Upcoming", token=admin)[1]["total"] == 1
+    assert api("GET", "/api/admin/content/route?region=Sarajevo&categoryName=Style%3A%20Touring&status=Public",
+               token=admin)[1]["total"] == 1
 
     report_body = {"target": "route", "targetId": first_route, "reason": "Incorrect route data", "description": "Nearby road"}
     api("POST", "/api/help/reports", report_body, organizer, 204)
@@ -305,6 +311,12 @@ def check(base, database):
     rider_replies = api("GET", rider_ticket, token=first)[1]["replies"]
     assert [reply["text"] for reply in rider_replies] == ["The map is available again."]
     assert api("GET", "/api/help/notices", token=first)[1]["items"][0]["ticketId"] == ticket["id"]
+    explained = api("POST", "/api/help/tickets",
+                    {"title": "Duplicate request", "description": "Already investigated", "category": "Account"},
+                    first, 201)[1]["id"]
+    api("PUT", f"/api/admin/support/{explained}", {**resolve, "resolution": "Existing issue tracked separately"}, admin, 204)
+    api("PUT", f"/api/admin/support/{explained}", {**resolve, "priority": "Normal"}, admin, 204)
+    assert api("GET", f"/api/help/tickets/{explained}", token=first)[1]["replies"] == []
 
     now = datetime.now(timezone.utc)
     announcement = {"title": "Maintenance", "body": "Map tiles may be slow.", "audience": "Riders",
