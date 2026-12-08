@@ -6,7 +6,7 @@ using Motobuddy.Model.Responses;
 
 namespace Motobuddy.Services.Services;
 
-public sealed class OsrmRoutingService(HttpClient client)
+public sealed class OsrmRoutingService(HttpClient client, OsrmDemoRateLimit demoRateLimit)
 {
     public async Task<PlannedPath> PlanAsync(RoutePoint[] points, CancellationToken ct)
     {
@@ -21,6 +21,8 @@ public sealed class OsrmRoutingService(HttpClient client)
             string.Create(CultureInfo.InvariantCulture, $"{p.Longitude:F6},{p.Latitude:F6}")));
         try
         {
+            if (client.BaseAddress.Host == "routing.openstreetmap.de")
+                await demoRateLimit.WaitAsync(ct);
             using var response = await client.GetAsync(
                 $"route/v1/driving/{coordinates}?overview=full&geometries=geojson&steps=false&generate_hints=false", ct);
             var result = await response.Content.ReadFromJsonAsync<OsrmResult>(cancellationToken: ct);
@@ -48,4 +50,27 @@ public sealed class OsrmRoutingService(HttpClient client)
     private sealed record OsrmResult(string Code, OsrmRoute[]? Routes);
     private sealed record OsrmRoute(double Distance, double Duration, OsrmGeometry? Geometry);
     private sealed record OsrmGeometry(double[][]? Coordinates);
+}
+
+public sealed class OsrmDemoRateLimit(TimeProvider clock) : IDisposable
+{
+    private readonly SemaphoreSlim turn = new(1);
+    private long? previousRequest;
+
+    internal async Task WaitAsync(CancellationToken ct)
+    {
+        await turn.WaitAsync(ct);
+        try
+        {
+            if (previousRequest is long start)
+            {
+                var remaining = TimeSpan.FromSeconds(1) - clock.GetElapsedTime(start);
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, clock, ct);
+            }
+            previousRequest = clock.GetTimestamp();
+        }
+        finally { turn.Release(); }
+    }
+
+    public void Dispose() => turn.Dispose();
 }

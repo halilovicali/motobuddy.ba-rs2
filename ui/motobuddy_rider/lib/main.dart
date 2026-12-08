@@ -4,6 +4,8 @@ import 'api.dart';
 import 'community.dart';
 import 'help.dart';
 import 'messages.dart';
+import 'passwords.dart';
+import 'photos.dart';
 import 'rides.dart';
 import 'rider_tools_ui.dart';
 import 'routes.dart';
@@ -20,8 +22,19 @@ class Motobuddy extends StatefulWidget {
 
 class _MotobuddyState extends State<Motobuddy> {
   final api = Api();
+  final navigator = GlobalKey<NavigatorState>();
   Json? profile;
   int tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    api.onSignedOut = () {
+      if (!mounted) return;
+      navigator.currentState?.popUntil((route) => route.isFirst);
+      setState(() => profile = null);
+    };
+  }
 
   @override
   void dispose() {
@@ -31,6 +44,7 @@ class _MotobuddyState extends State<Motobuddy> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: navigator,
     title: 'motobuddy.ba',
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xffad491a)),
@@ -78,10 +92,6 @@ class _MotobuddyState extends State<Motobuddy> {
                     api,
                     profile!,
                     (value) => setState(() => profile = value),
-                    () => setState(() {
-                      api.token = null;
-                      profile = null;
-                    }),
                   ),
                 },
               ),
@@ -196,8 +206,17 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                   const SizedBox(height: 28),
                   if (register) FormFieldText(name, 'Display name', limit: 80),
-                  FormFieldText(email, 'Email'),
-                  FormFieldText(password, 'Password', secret: true),
+                  FormFieldText(
+                    email,
+                    register ? 'Email' : 'Email or test username',
+                    validator: register ? validateEmail : null,
+                  ),
+                  FormFieldText(
+                    password,
+                    'Password',
+                    secret: true,
+                    validator: register ? validatePassword : null,
+                  ),
                   FilledButton(
                     onPressed: busy ? null : submit,
                     child: Text(
@@ -217,6 +236,17 @@ class _AuthScreenState extends State<AuthScreen> {
                         register ? 'Back to sign in' : 'Create a rider account',
                       ),
                     ),
+                  if (!register)
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PasswordScreen(widget.api),
+                              ),
+                            ),
+                      child: const Text('Forgot password?'),
+                    ),
                 ],
               ),
             ),
@@ -228,17 +258,10 @@ class _AuthScreenState extends State<AuthScreen> {
 }
 
 class ProfileView extends StatefulWidget {
-  const ProfileView(
-    this.api,
-    this.profile,
-    this.onUpdate,
-    this.onSignOut, {
-    super.key,
-  });
+  const ProfileView(this.api, this.profile, this.onUpdate, {super.key});
   final Api api;
   final Json profile;
   final ValueChanged<Json> onUpdate;
-  final VoidCallback onSignOut;
 
   @override
   State<ProfileView> createState() => _ProfileViewState();
@@ -256,6 +279,54 @@ class _ProfileViewState extends State<ProfileView> {
     text: widget.profile['interests'] as String?,
   );
   bool busy = false;
+  int photoRevision = 0;
+
+  Future<void> changePhoto({bool remove = false}) async {
+    setState(() => busy = true);
+    await perform(context, () async {
+      if (remove) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Remove your profile photo?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Remove'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+        await widget.api.request('accounts/me/photo', method: 'DELETE');
+      } else {
+        final image = await pickPhoto();
+        if (image == null || !mounted) return;
+        await widget.api.uploadPhoto(
+          'accounts/me/photo',
+          image.bytes,
+          image.mimeType,
+          method: 'PUT',
+        );
+      }
+      final profile = await widget.api.object('accounts/me');
+      if (!mounted) return;
+      widget.onUpdate(profile);
+      setState(() => photoRevision++);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            remove ? 'Profile photo removed' : 'Profile photo updated',
+          ),
+        ),
+      );
+    });
+    if (mounted) setState(() => busy = false);
+  }
 
   @override
   void dispose() {
@@ -295,6 +366,39 @@ class _ProfileViewState extends State<ProfileView> {
       child: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          Row(
+            children: [
+              ApiPhoto(
+                widget.api,
+                widget.profile['hasPhoto'] == true
+                    ? 'accounts/$riderId/photo'
+                    : null,
+                width: 64,
+                height: 64,
+                circle: true,
+                key: ValueKey(photoRevision),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: busy ? null : changePhoto,
+                      child: const Text('Choose photo'),
+                    ),
+                    if (widget.profile['hasPhoto'] == true)
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => changePhoto(remove: true),
+                        child: const Text('Remove photo'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Text(
             widget.profile['email'] as String,
             style: Theme.of(context).textTheme.titleLarge,
@@ -372,8 +476,17 @@ class _ProfileViewState extends State<ProfileView> {
               ),
             ),
           ),
+          ListTile(
+            title: const Text('Change password'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => PasswordScreen(widget.api, change: true),
+              ),
+            ),
+          ),
           OutlinedButton(
-            onPressed: busy ? null : widget.onSignOut,
+            onPressed: busy ? null : () => perform(context, widget.api.signOut),
             child: const Text('Sign out'),
           ),
         ],
@@ -386,16 +499,6 @@ class NotificationScreen extends StatelessWidget {
   const NotificationScreen(this.api, this.riderId, {super.key});
   final Api api;
   final int riderId;
-  static const labels = {
-    'rideUpdated': 'A ride was updated',
-    'rideCancelled': 'A ride was cancelled',
-    'rideRequested': 'A rider requested a spot',
-    'rideJoined': 'A rider joined your ride',
-    'rideWithdrawn': 'A rider withdrew',
-    'rideAccepted': 'Your ride request was accepted',
-    'rideDeclined': 'Your ride request was declined',
-    'rideRemoved': 'You were removed from a ride',
-  };
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -416,6 +519,7 @@ class NotificationScreen extends StatelessWidget {
       ],
     ),
     body: Entries(
+      pollEvery: const Duration(seconds: 15),
       load: () async {
         final groups = await Future.wait([
           api.page('notifications'),
@@ -437,11 +541,14 @@ class NotificationScreen extends StatelessWidget {
               : Icons.notifications_active,
         ),
         title: Text(
-          notification['text'] as String? ??
-              labels[notification['type']] ??
-              'Ride notification',
+          notification['title'] as String? ?? notification['text'] as String,
         ),
-        subtitle: Text(localDate(context, notification['createdAt'] as String)),
+        subtitle: Text(
+          [
+            if (notification['title'] != null) notification['text'],
+            localDate(context, notification['createdAt'] as String),
+          ].join(' · '),
+        ),
         onTap: () => perform(context, () async {
           if (notification['isRead'] == false) {
             final source = notification['feature'] == true

@@ -10,28 +10,37 @@ public sealed class SupportService(MotobuddyDbContext db, AdminService admin, Ti
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
-    public Task<PageResult<SupportTicket>> TicketsAsync(int? riderId, AdminFilter filter, CancellationToken ct) =>
+    public Task<PageResult<TicketSummary>> TicketsAsync(int? riderId, AdminFilter filter, CancellationToken ct) =>
         AdminService.Dates(db.Tickets.AsNoTracking().Where(x => (riderId == null || x.RiderId == riderId)
             && (filter.Status == null || (filter.Status == "Unresolved" ? x.Status != "Resolved" : x.Status == filter.Status))
-            && (filter.Search == null || x.Title.Contains(filter.Search) || x.Category.Contains(filter.Search))),
-            x => x.CreatedAt, filter).OrderByDescending(x => x.Id).ToPageAsync(filter, ct);
+            && (filter.Search == null || x.Title.Contains(filter.Search) || x.Category.Name.Contains(filter.Search))),
+            x => x.CreatedAt, filter).OrderByDescending(x => x.Id)
+            .Select(x => new TicketSummary(x.Id, x.Title, x.Category.Name, x.Priority, x.Status, x.CreatedAt))
+            .ToPageAsync(filter, ct);
 
-    public async Task<object> TicketAsync(int id, int? riderId, CancellationToken ct)
+    public async Task<TicketDetail> TicketAsync(int id, int? riderId, PageQuery page, CancellationToken ct)
     {
-        var ticket = await db.Tickets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && (riderId == null || x.RiderId == riderId), ct)
+        var ticket = await db.Tickets.AsNoTracking().Where(x => x.Id == id && (riderId == null || x.RiderId == riderId))
+            .Select(x => new TicketResponse(x.Id, x.Title, x.Description, x.Category.Name, x.Priority, x.Status, x.CreatedAt,
+                riderId == null ? db.Riders.Where(r => r.Id == x.AdministratorId).Select(r => r.DisplayName).FirstOrDefault() : null))
+            .SingleOrDefaultAsync(ct)
             ?? throw ServiceException.Missing("Ticket not found.");
         var replies = await db.TicketReplies.AsNoTracking().Where(x => x.TicketId == id && (riderId == null || !x.Internal))
-            .OrderBy(x => x.Id).ToListAsync(ct);
-        return new { Ticket = ticket, Replies = replies };
+            .OrderBy(x => x.Id).Select(x => new TicketReplyResponse(x.Text, x.Internal, x.CreatedAt)).ToPageAsync(page, ct);
+        return new(ticket, replies.Items, replies.Total);
     }
 
-    public async Task<SupportTicket> OpenAsync(int riderId, OpenTicket request, CancellationToken ct)
+    public async Task<TicketSummary> OpenAsync(int riderId, OpenTicket request, CancellationToken ct)
     {
+        var category = await db.Categories.AsNoTracking()
+            .Where(x => x.Id == request.CategoryId && x.Kind == CategoryKind.SupportTopic && x.IsActive)
+            .Select(x => x.Name).SingleOrDefaultAsync(ct)
+            ?? throw ServiceException.Invalid("Choose an active support topic.");
         var ticket = new SupportTicket { RiderId = riderId, Title = request.Title.Trim(), Description = request.Description.Trim(),
-            Category = request.Category.Trim(), CreatedAt = Now };
+            CategoryId = request.CategoryId, CreatedAt = Now };
         db.Tickets.Add(ticket);
         await db.SaveChangesAsync(ct);
-        return ticket;
+        return new(ticket.Id, ticket.Title, category, ticket.Priority, ticket.Status, ticket.CreatedAt);
     }
 
     public Task UpdateAsync(int administrator, int id, UpdateTicket request, CancellationToken ct) =>
@@ -53,32 +62,47 @@ public sealed class SupportService(MotobuddyDbContext db, AdminService admin, Ti
             AddReply(id, administrator, request.InternalNote?.Trim(), true);
             AddReply(id, administrator, resolution, true);
             if (ticket.Status != status || !string.IsNullOrEmpty(reply))
-                admin.Notice(ticket.RiderId, $"Support ticket #{id}: {status}."
+                admin.Notice(ticket.RiderId, $"Support ticket \"{ticket.Title}\": {status}."
                     + (string.IsNullOrEmpty(reply) ? "" : " A reply is available."), id);
             ticket.Status = status;
             admin.Audit(administrator, "ticket", id, status, resolution ?? "");
         }, ct);
 
-    public Task<PageResult<AccountNotice>> NoticesAsync(int riderId, PageQuery page, CancellationToken ct) =>
+    public Task<PageResult<AccountNoticeResponse>> NoticesAsync(int riderId, PageQuery page, CancellationToken ct) =>
         db.AccountNotices.AsNoTracking().Where(x => x.RiderId == riderId)
-            .OrderByDescending(x => x.Id).ToPageAsync(page, ct);
+            .OrderByDescending(x => x.Id).Select(x => new AccountNoticeResponse(x.Id, x.Text, x.TicketId, x.CreatedAt))
+            .ToPageAsync(page, ct);
 
-    public async Task<IReadOnlyList<Announcement>> AnnouncementsAsync(UserRole? role, int? riderId, CancellationToken ct)
+    public Task<PageResult<AnnouncementResponse>> AnnouncementsAsync(UserRole? role, int? riderId, SearchPage page, CancellationToken ct) =>
+        AccessibleAnnouncements(role, riderId).Where(x => page.Search == null || x.Title.Contains(page.Search))
+            .OrderByDescending(x => x.StartsAt).ThenByDescending(x => x.Id)
+            .Select(x => new AnnouncementResponse(x.Id, x.Title, x.Body, x.Audience, x.StartsAt, x.ExpiresAt, x.CreatedAt))
+            .ToPageAsync(page, ct);
+
+    private IQueryable<Announcement> AccessibleAnnouncements(UserRole? role, int? riderId)
     {
         var now = Now;
-        var query = db.Announcements.AsNoTracking();
-        if (role != null)
-        {
-            if (await db.Preferences.AnyAsync(x => x.RiderId == riderId && !x.Announcements, ct))
-                return [];
-            var audience = role == UserRole.Administrator ? "Administrators" : "Riders";
-            query = query.Where(x => (x.Audience == "All" || x.Audience == audience)
-                && x.StartsAt <= now && (x.ExpiresAt == null || x.ExpiresAt > now));
-        }
-        return await query.OrderByDescending(x => x.StartsAt).ThenByDescending(x => x.Id).ToListAsync(ct);
+        var audience = role == UserRole.Administrator ? "Administrators" : "Riders";
+        return db.Announcements.AsNoTracking().Where(x => role == null
+            || (x.Audience == "All" || x.Audience == audience)
+                && x.StartsAt <= now && (x.ExpiresAt == null || x.ExpiresAt > now)
+                && !db.Preferences.Any(p => p.RiderId == riderId && !p.Announcements));
     }
 
-    public Announcement Preview(PublishAnnouncement request)
+    public async Task<byte[]> AnnouncementImageAsync(int id, UserRole? role, int? riderId, CancellationToken ct)
+    {
+        var result = await AccessibleAnnouncements(role, riderId).Where(x => x.Id == id)
+            .Select(x => new { Jpeg = db.AnnouncementImages.Where(image => image.AnnouncementId == x.Id)
+                .Select(image => image.Jpeg).FirstOrDefault() }).SingleOrDefaultAsync(ct);
+        if (result is null)
+            throw ServiceException.Missing("Announcement image not available.");
+        return result.Jpeg ?? ImageService.DefaultArtwork;
+    }
+
+    public AnnouncementResponse Preview(PublishAnnouncement request) =>
+        ToAnnouncement(BuildAnnouncement(request));
+
+    private Announcement BuildAnnouncement(PublishAnnouncement request)
     {
         var starts = request.StartsAt.UtcDateTime;
         var ends = request.ExpiresAt?.UtcDateTime;
@@ -89,13 +113,18 @@ public sealed class SupportService(MotobuddyDbContext db, AdminService admin, Ti
             StartsAt = starts, ExpiresAt = ends, CreatedAt = Now };
     }
 
-    public async Task<Announcement> PublishAsync(int administrator, PublishAnnouncement request, CancellationToken ct)
+    public async Task<AnnouncementResponse> PublishAsync(PublishAnnouncement request, byte[]? jpeg, CancellationToken ct)
     {
-        var announcement = Preview(request);
+        var announcement = BuildAnnouncement(request);
         db.Announcements.Add(announcement);
+        if (jpeg != null)
+            db.AnnouncementImages.Add(new AnnouncementImage { Announcement = announcement, Jpeg = jpeg });
         await db.SaveChangesAsync(ct);
-        return announcement;
+        return ToAnnouncement(announcement);
     }
+
+    private static AnnouncementResponse ToAnnouncement(Announcement x) =>
+        new(x.Id, x.Title, x.Body, x.Audience, x.StartsAt, x.ExpiresAt, x.CreatedAt);
 
     private void AddReply(int id, int administrator, string? text, bool internalNote)
     {

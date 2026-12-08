@@ -1,0 +1,87 @@
+x-database: &database
+  Database__Provider: SqlServer
+  ConnectionStrings__Motobuddy: "${MOTOBUDDY_SQL_CONNECTION_STRING:-Server=sql;Database=220319;User Id=sa;Encrypt=True;TrustServerCertificate=True}"
+  Database__Password: "${MOTOBUDDY_SQL_PASSWORD:?Set MOTOBUDDY_SQL_PASSWORD in .env}"
+
+x-broker: &broker
+  RabbitMq__Host: "${MOTOBUDDY_RABBIT_HOST:-rabbitmq}"
+  RabbitMq__Port: "${MOTOBUDDY_RABBIT_PORT:-5672}"
+  RabbitMq__Username: "${MOTOBUDDY_RABBIT_USER:-motobuddy}"
+  RabbitMq__Password: "${MOTOBUDDY_RABBIT_PASSWORD:?Set MOTOBUDDY_RABBIT_PASSWORD in .env}"
+
+services:
+  sql:
+    # SQL Server 2022, build 16.0.4315.2, Ubuntu 22.04.
+    image: mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${MOTOBUDDY_SQL_PASSWORD:?Set MOTOBUDDY_SQL_PASSWORD in .env}"
+    volumes:
+      - sql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -Q 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+  rabbitmq:
+    image: rabbitmq:4.2.1-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: "${MOTOBUDDY_RABBIT_USER:-motobuddy}"
+      RABBITMQ_DEFAULT_PASS: "${MOTOBUDDY_RABBIT_PASSWORD:?Set MOTOBUDDY_RABBIT_PASSWORD in .env}"
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "127.0.0.1:${MOTOBUDDY_MAILBOX_PORT:-8025}:8025"
+  api:
+    build: .
+    depends_on:
+      sql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: [*database, *broker]
+      ASPNETCORE_ENVIRONMENT: Development
+      Jwt__Key: "${MOTOBUDDY_JWT_KEY:?Set MOTOBUDDY_JWT_KEY in .env}"
+      Administrator__Email: "${MOTOBUDDY_ADMIN_EMAIL:-}"
+      Administrator__Password: "${MOTOBUDDY_ADMIN_PASSWORD:-}"
+      Evaluation__Seed: "${MOTOBUDDY_EVALUATION_SEED:-true}"
+      Routing__BaseUrl: "${MOTOBUDDY_ROUTING_URL:-}"
+      Weather__BaseUrl: "${MOTOBUDDY_WEATHER_URL:-https://api.open-meteo.com/}"
+      Cors__AllowedOrigins: "${MOTOBUDDY_WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174}"
+      Smtp__Host: "${MOTOBUDDY_SMTP_HOST:-mailpit}"
+      Smtp__Port: "${MOTOBUDDY_SMTP_PORT:-1025}"
+      Smtp__Sender: "${MOTOBUDDY_SMTP_SENDER:-support@motobuddy.test}"
+      Smtp__Username: "${MOTOBUDDY_SMTP_USERNAME:-}"
+      Smtp__Password: "${MOTOBUDDY_SMTP_PASSWORD:-}"
+      Smtp__UseSsl: "${MOTOBUDDY_SMTP_USE_SSL:-false}"
+    ports:
+      - "127.0.0.1:${MOTOBUDDY_API_PORT:-5130}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  worker:
+    build:
+      context: .
+      dockerfile: src/Motobuddy.Worker/Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: [*database, *broker]
+volumes:
+  sql-data:
+  rabbit-data:

@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -43,6 +44,9 @@ builder.Services.AddSingleton(tokenOptions);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IPasswordHasher<Rider>, PasswordHasher<Rider>>();
 builder.Services.AddScoped<AccountService>();
+builder.Services.AddScoped<ImageService>();
+builder.Services.AddScoped<EvaluationSeed>();
+builder.Services.AddSingleton<RecoveryEmail>();
 builder.Services.AddScoped<CategoryService>();
 builder.Services.AddScoped<RouteService>();
 builder.Services.AddScoped<RideService>();
@@ -50,16 +54,27 @@ builder.Services.AddScoped<CommunityService>();
 builder.Services.AddScoped<RiderToolsService>();
 builder.Services.AddSingleton<ModelCache>();
 builder.Services.AddScoped<RecommendationService>();
-builder.Services.AddHostedService<RecommendationWorker>();
+builder.Services.AddScoped<RecommendationJob>();
+if (!string.IsNullOrWhiteSpace(configuration["RabbitMq:Host"]))
+{
+    builder.Services.AddSingleton(TrainingQueue.Configure(configuration));
+    builder.Services.AddHostedService<TrainingDispatcher>();
+}
+else if (builder.Environment.IsDevelopment() && databaseProvider == "Sqlite")
+{
+    builder.Services.AddHostedService<RecommendationWorker>();
+}
 builder.Services.AddHttpClient<WeatherService>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Weather:BaseUrl"] ?? "https://api.open-meteo.com/");
     client.Timeout = TimeSpan.FromSeconds(8);
 });
 builder.Services.AddScoped<AdminService>();
+builder.Services.AddScoped<AnalyticsExport>();
 builder.Services.AddScoped<SupportService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddSingleton<OsrmDemoRateLimit>();
 builder.Services.AddHttpClient<OsrmRoutingService>(client =>
 {
     var routingUrl = configuration["Routing:BaseUrl"];
@@ -88,14 +103,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         OnTokenValidated = async context =>
         {
             if (context.Principal?.Identity is not ClaimsIdentity identity
-                || !int.TryParse(identity.FindFirst("sub")?.Value, out var id))
+                || !int.TryParse(identity.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var id)
+                || !Guid.TryParse(identity.FindFirst(JwtRegisteredClaimNames.Jti)?.Value, out var sessionId)
+                || !Guid.TryParse(identity.FindFirst(JwtOptions.CredentialStampClaim)?.Value, out var credentialStamp))
             {
                 context.Fail("Invalid account.");
                 return;
             }
 
             var db = context.HttpContext.RequestServices.GetRequiredService<MotobuddyDbContext>();
-            var rider = await db.Riders.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.IsActive,
+            var rider = await db.Riders.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.IsActive
+                && x.CredentialStamp == credentialStamp && !db.RevokedSessions.Any(s => s.Id == sessionId),
                 context.HttpContext.RequestAborted);
             if (rider is null)
                 context.Fail("Account is unavailable.");
@@ -113,10 +131,12 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
 });
 builder.Services.AddProblemDetails();
-if (builder.Environment.IsDevelopment())
+var allowedOrigins = configuration["Cors:AllowedOrigins"]?.Split(',',
+    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
+if (allowedOrigins.Length > 0)
 {
     builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
-        .WithOrigins("http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174")
+        .WithOrigins(allowedOrigins)
         .AllowAnyHeader()
         .AllowAnyMethod()));
 }
@@ -143,9 +163,10 @@ builder.Services.AddSwaggerGen(options =>
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+if (allowedOrigins.Length > 0)
+    app.UseCors();
 if (app.Environment.IsDevelopment())
 {
-    app.UseCors();
     app.UseSwagger();
     app.UseSwaggerUI();
 }
@@ -163,6 +184,8 @@ await using (var scope = app.Services.CreateAsyncScope())
     else
         await db.Database.MigrateAsync();
 
+    await scope.ServiceProvider.GetRequiredService<CategoryService>().EnsureReferenceDataAsync(CancellationToken.None);
+
     var email = configuration["Administrator:Email"];
     var password = configuration["Administrator:Password"];
     if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrEmpty(password))
@@ -174,6 +197,8 @@ await using (var scope = app.Services.CreateAsyncScope())
     {
         throw new InvalidOperationException("Configure both Administrator:Email and Administrator:Password.");
     }
+    if (app.Environment.IsDevelopment() && configuration.GetValue<bool>("Evaluation:Seed"))
+        await scope.ServiceProvider.GetRequiredService<EvaluationSeed>().RunAsync(CancellationToken.None);
 }
 
 await app.RunAsync();

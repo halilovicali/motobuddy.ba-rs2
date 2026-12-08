@@ -1,6 +1,6 @@
 namespace Motobuddy.Model.Responses;
 
-public record CommunityRider(int Id, string DisplayName, string? MotorcycleType, string? Interests, bool IsFollowing);
+public record CommunityRider(int Id, string DisplayName, string? MotorcycleType, string? Interests, bool IsFollowing, bool HasPhoto);
 public record BlockedRider(int Id, string DisplayName);
 public record FeedEntry(string Kind, int Id, string Title, int RiderId, string RiderName, DateTime CreatedAt);
 public record CommunityFeed(IReadOnlyList<FeedEntry> NewRoutes, IReadOnlyList<FeedEntry> UpcomingRides,

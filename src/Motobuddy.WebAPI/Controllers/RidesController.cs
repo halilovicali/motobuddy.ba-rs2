@@ -62,7 +62,7 @@ public sealed class RidesController(RideService rides) : RiderControllerBase
     [HttpPut("{id:int}/participants/{participantId:int}")]
     public async Task<IActionResult> Decide(int id, int participantId, ParticipationDecisionRequest request, CancellationToken ct)
     {
-        await rides.DecideAsync(id, RiderId, participantId, request.Accept, ct);
+        await rides.DecideAsync(id, RiderId, participantId, request, ct);
         return NoContent();
     }
 
@@ -73,13 +73,17 @@ public sealed class RidesController(RideService rides) : RiderControllerBase
         return NoContent();
     }
 
+    [HttpGet("{id:int}/participants/{participantId:int}/history")]
+    public Task<PageResult<ParticipationEventResponse>> RegistrationHistory(int id, int participantId,
+        [FromQuery] PageQuery page, CancellationToken ct) => rides.RegistrationHistoryAsync(id, RiderId, participantId, page, ct);
+
     [HttpGet("{id:int}/weather")]
     public async Task<IActionResult> Weather(int id, CancellationToken ct) =>
         Ok(new { Forecast = await rides.WeatherAsync(id, RiderId, ct) });
 
     [HttpGet("{id:int}/attendance")]
-    public Task<IReadOnlyList<AttendanceResponse>> Attendance(int id, CancellationToken ct) =>
-        rides.AttendanceAsync(id, RiderId, ct);
+    public Task<PageResult<AttendanceResponse>> Attendance(int id, [FromQuery] SearchPage page, CancellationToken ct) =>
+        rides.AttendanceAsync(id, RiderId, page, ct);
 
     [HttpPost("{id:int}/complete")]
     public async Task<IActionResult> Complete(int id, AttendanceRequest request, CancellationToken ct)

@@ -21,7 +21,7 @@ public sealed class CommunityController(CommunityService community) : RiderContr
     public Task<CommunityRider> Rider(int id, CancellationToken ct) => community.GetRiderAsync(RiderId, id, ct);
 
     [HttpGet("blocked")]
-    public Task<IReadOnlyList<BlockedRider>> Blocked(CancellationToken ct) => community.BlockedAsync(RiderId, ct);
+    public Task<PageResult<BlockedRider>> Blocked([FromQuery] SearchPage page, CancellationToken ct) => community.BlockedAsync(RiderId, page, ct);
 
     [HttpPut("riders/{id:int}/follow"), HttpDelete("riders/{id:int}/follow")]
     public async Task<IActionResult> Follow(int id, CancellationToken ct)

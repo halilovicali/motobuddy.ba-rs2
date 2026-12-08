@@ -3,6 +3,12 @@
 **/.vs/
 **/*.user
 .env
+.env.*
+!.env.example
 *.db
 *.db-*
 .artifacts/
+/reference/
+*.apk
+*.exe
+fit-build-*.zip

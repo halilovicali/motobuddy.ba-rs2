@@ -5,16 +5,16 @@ namespace Motobuddy.Model.Responses;
 public record PageResult<T>(IReadOnlyList<T> Items, int Total, int Page, int PageSize);
 
 public record Profile(
-    int Id, string Email, string DisplayName, string? MotorcycleType, string? Interests, UserRole Role);
+    int Id, string Email, string DisplayName, string? MotorcycleType, string? Interests, UserRole Role, bool HasPhoto);
 
-public record RiderSummary(int Id, string DisplayName, string? MotorcycleType, string? Interests);
+public record RiderSummary(int Id, string DisplayName, string? MotorcycleType, string? Interests, bool HasPhoto);
 
 public record TokenResponse(string AccessToken, DateTimeOffset ExpiresAt, Profile Profile);
 public record CategoryResponse(int Id, CategoryKind Kind, string Name, bool IsActive);
 public record PlannedPath(RoutePoint[] Waypoints, RoutePoint[] Geometry, double DistanceMeters, double DurationSeconds);
 
 public record RouteSummary(
-    int Id, string Name, string Region, int AuthorId, string AuthorName, RouteVisibility Visibility,
+    int Id, string Name, string Region, CategoryResponse RegionCategory, int AuthorId, string AuthorName, RouteVisibility Visibility,
     CategoryResponse Style, CategoryResponse Surface, CategoryResponse Difficulty,
     double DistanceMeters, double DurationSeconds, int RatingCount, double? AverageRating, DateTime CreatedAt);
 
@@ -31,6 +31,8 @@ public record RideSummary(
 
 public record RideDetails(RideSummary Ride, ParticipationStatus? MyParticipation, bool Attended, bool HasReviewed);
 
-public record ParticipantResponse(int RiderId, string RiderName, ParticipationStatus Status, DateTime UpdatedAt);
+public record ParticipantResponse(int RiderId, string RiderName, ParticipationStatus Status, DateTime UpdatedAt, string? DecisionReason);
+public record ParticipationEventResponse(string Actor, ParticipationStatus Status, string? Reason, DateTime CreatedAt);
 
-public record NotificationResponse(int Id, string Type, int RideId, bool IsRead, DateTime CreatedAt);
+public record NotificationResponse(int Id, string Type, int RideId, bool IsRead, DateTime CreatedAt,
+    string Title, string Text);

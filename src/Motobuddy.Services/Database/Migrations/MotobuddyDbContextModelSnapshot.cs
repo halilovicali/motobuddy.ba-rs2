@@ -45,6 +45,8 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("TicketId");
+
                     b.HasIndex("RiderId", "CreatedAt");
 
                     b.ToTable("AccountNotices");
@@ -81,6 +83,8 @@ namespace Motobuddy.Services.Database.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AdministratorId");
 
                     b.HasIndex("Target", "TargetId", "Id");
 
@@ -121,6 +125,20 @@ namespace Motobuddy.Services.Database.Migrations
                     b.ToTable("Announcements");
                 });
 
+            modelBuilder.Entity("Motobuddy.Services.Database.AnnouncementImage", b =>
+                {
+                    b.Property<int>("AnnouncementId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Jpeg")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("AnnouncementId");
+
+                    b.ToTable("AnnouncementImages");
+                });
+
             modelBuilder.Entity("Motobuddy.Services.Database.Category", b =>
                 {
                     b.Property<int>("Id")
@@ -137,13 +155,13 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.Property<string>("Name")
                         .IsRequired()
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
 
                     b.Property<string>("NormalizedName")
                         .IsRequired()
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
 
                     b.HasKey("Id");
 
@@ -328,6 +346,8 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("MergedIntoId");
+
                     b.HasIndex("Target", "TargetId");
 
                     b.HasIndex("ReporterId", "Target", "TargetId")
@@ -373,6 +393,8 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("PeerId");
+
                     b.HasIndex("RideId");
 
                     b.HasIndex("RouteId");
@@ -398,6 +420,9 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<double>("EstimatedDurationSeconds")
+                        .HasColumnType("float");
 
                     b.Property<bool>("IsHidden")
                         .HasColumnType("bit");
@@ -513,10 +538,8 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<string>("Region")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("nvarchar(80)");
+                    b.Property<int>("RegionId")
+                        .HasColumnType("int");
 
                     b.Property<int?>("SourceRouteId")
                         .HasColumnType("int");
@@ -540,6 +563,8 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasIndex("DifficultyId");
 
+                    b.HasIndex("RegionId");
+
                     b.HasIndex("SourceRouteId");
 
                     b.HasIndex("StyleId");
@@ -562,6 +587,10 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Property<bool>("Attended")
                         .HasColumnType("bit");
 
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -573,6 +602,66 @@ namespace Motobuddy.Services.Database.Migrations
                     b.HasIndex("RiderId");
 
                     b.ToTable("Participations");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.ParticipationEvent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("RideId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RiderId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("RideId", "RiderId");
+
+                    b.ToTable("ParticipationEvents");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.PasswordRecovery", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("CredentialStamp")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RiderId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("RiderId");
+
+                    b.ToTable("PasswordRecoveries");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.PlatformSetting", b =>
@@ -703,9 +792,32 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("RequestedBy");
+
                     b.HasIndex("Status", "Id");
 
                     b.ToTable("RecommendationVersions");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RevokedSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RiderId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("RiderId");
+
+                    b.ToTable("RevokedSessions");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.Rider", b =>
@@ -718,6 +830,10 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CredentialStamp")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
@@ -846,6 +962,10 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("Detail")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<bool>("IsRead")
                         .HasColumnType("bit");
 
@@ -867,6 +987,20 @@ namespace Motobuddy.Services.Database.Migrations
                     b.HasIndex("RiderId", "CreatedAt");
 
                     b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RiderPhoto", b =>
+                {
+                    b.Property<int>("RiderId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Jpeg")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("RiderId");
+
+                    b.ToTable("RiderPhotos");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.RiderPreferences", b =>
@@ -1025,7 +1159,13 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DifficultyId");
+
                     b.HasIndex("RiderId");
+
+                    b.HasIndex("StyleId");
+
+                    b.HasIndex("SurfaceId");
 
                     b.HasIndex("Kind", "RiderId");
 
@@ -1058,6 +1198,8 @@ namespace Motobuddy.Services.Database.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AuthorId");
+
                     b.HasIndex("TicketId");
 
                     b.ToTable("TicketReplies");
@@ -1074,9 +1216,8 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Property<int?>("AdministratorId")
                         .HasColumnType("int");
 
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
@@ -1103,6 +1244,8 @@ namespace Motobuddy.Services.Database.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AdministratorId");
+
+                    b.HasIndex("CategoryId");
 
                     b.HasIndex("RiderId", "CreatedAt");
 
@@ -1132,6 +1275,40 @@ namespace Motobuddy.Services.Database.Migrations
                     b.HasIndex("RiderId");
 
                     b.ToTable("VerifiedReviews");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.AccountNotice", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                        .WithMany()
+                        .HasForeignKey("RiderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Motobuddy.Services.Database.SupportTicket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.AdminAudit", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                        .WithMany()
+                        .HasForeignKey("AdministratorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.AnnouncementImage", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Announcement", "Announcement")
+                        .WithOne()
+                        .HasForeignKey("Motobuddy.Services.Database.AnnouncementImage", "AnnouncementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Announcement");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.CommunityComment", b =>
@@ -1186,15 +1363,27 @@ namespace Motobuddy.Services.Database.Migrations
 
             modelBuilder.Entity("Motobuddy.Services.Database.ContentReport", b =>
                 {
-                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                    b.HasOne("Motobuddy.Services.Database.ContentReport", null)
+                        .WithMany()
+                        .HasForeignKey("MergedIntoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Motobuddy.Services.Database.Rider", "Reporter")
                         .WithMany()
                         .HasForeignKey("ReporterId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Reporter");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.FeatureNotice", b =>
                 {
+                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                        .WithMany()
+                        .HasForeignKey("PeerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Motobuddy.Services.Database.GroupRide", "Ride")
                         .WithMany()
                         .HasForeignKey("RideId")
@@ -1262,6 +1451,12 @@ namespace Motobuddy.Services.Database.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Motobuddy.Services.Database.Category", "RegionCategory")
+                        .WithMany()
+                        .HasForeignKey("RegionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Motobuddy.Services.Database.MotorcycleRoute", "SourceRoute")
                         .WithMany()
                         .HasForeignKey("SourceRouteId")
@@ -1282,6 +1477,8 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Navigation("Author");
 
                     b.Navigation("Difficulty");
+
+                    b.Navigation("RegionCategory");
 
                     b.Navigation("SourceRoute");
 
@@ -1309,6 +1506,36 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Navigation("Rider");
                 });
 
+            modelBuilder.Entity("Motobuddy.Services.Database.ParticipationEvent", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", "Actor")
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Motobuddy.Services.Database.Participation", "Registration")
+                        .WithMany()
+                        .HasForeignKey("RideId", "RiderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Actor");
+
+                    b.Navigation("Registration");
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.PasswordRecovery", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", "Rider")
+                        .WithMany()
+                        .HasForeignKey("RiderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Rider");
+                });
+
             modelBuilder.Entity("Motobuddy.Services.Database.RecommendationDeployment", b =>
                 {
                     b.HasOne("Motobuddy.Services.Database.RecommendationVersion", "Version")
@@ -1332,6 +1559,26 @@ namespace Motobuddy.Services.Database.Migrations
                         .HasForeignKey("RouteId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RecommendationVersion", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Motobuddy.Services.Database.RevokedSession", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", "Rider")
+                        .WithMany()
+                        .HasForeignKey("RiderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Rider");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.RiderBlock", b =>
@@ -1416,6 +1663,17 @@ namespace Motobuddy.Services.Database.Migrations
                     b.Navigation("Rider");
                 });
 
+            modelBuilder.Entity("Motobuddy.Services.Database.RiderPhoto", b =>
+                {
+                    b.HasOne("Motobuddy.Services.Database.Rider", "Rider")
+                        .WithOne()
+                        .HasForeignKey("Motobuddy.Services.Database.RiderPhoto", "RiderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Rider");
+                });
+
             modelBuilder.Entity("Motobuddy.Services.Database.RiderPreferences", b =>
                 {
                     b.HasOne("Motobuddy.Services.Database.Rider", null)
@@ -1484,17 +1742,38 @@ namespace Motobuddy.Services.Database.Migrations
 
             modelBuilder.Entity("Motobuddy.Services.Database.SavedSearch", b =>
                 {
+                    b.HasOne("Motobuddy.Services.Database.Category", null)
+                        .WithMany()
+                        .HasForeignKey("DifficultyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Motobuddy.Services.Database.Rider", "Rider")
                         .WithMany()
                         .HasForeignKey("RiderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Motobuddy.Services.Database.Category", null)
+                        .WithMany()
+                        .HasForeignKey("StyleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Motobuddy.Services.Database.Category", null)
+                        .WithMany()
+                        .HasForeignKey("SurfaceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Rider");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.SupportReply", b =>
                 {
+                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Motobuddy.Services.Database.SupportTicket", null)
                         .WithMany()
                         .HasForeignKey("TicketId")
@@ -1509,11 +1788,21 @@ namespace Motobuddy.Services.Database.Migrations
                         .HasForeignKey("AdministratorId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("Motobuddy.Services.Database.Rider", null)
+                    b.HasOne("Motobuddy.Services.Database.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Motobuddy.Services.Database.Rider", "Rider")
                         .WithMany()
                         .HasForeignKey("RiderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Category");
+
+                    b.Navigation("Rider");
                 });
 
             modelBuilder.Entity("Motobuddy.Services.Database.VerifiedReview", b =>

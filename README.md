@@ -63,14 +63,42 @@ Each checkbox names the corresponding item from the [RS2 submission](motobuddy.b
 
 Ride capacity counts accepted participants in addition to the organizer. A ride using its organizer's private route can appear in the upcoming list, while its geometry is accessible through the ride only to the organizer and accepted participants. Public ratings save one editable review per rider and route. Verified post-ride reviews are tracked separately in phase 4.
 
+## RSII submission requirements
+
+The section numbers in this list refer to the [2025/26 RSII instructions](RSII_Upute_za_izradu_seminarskog_rada_2025_26.pdf).
+
+- [x] **§2.2, p. 2** Add two downloadable and printable desktop PDF reports, for routes and group rides and for membership and support.
+- [x] **§2.3 and §§4–5, pp. 2, 5–6** Add email password recovery, password changes that verify the current password, and server-side JWT logout.
+- [x] **§3.1, p. 3** Use relational SQL Server database `220319` with more than ten non-reference tables and evaluator seed data.
+- [x] **§3.2, p. 4** Define the API, a separate training worker, RabbitMQ, and SQL Server in Docker Compose. The API publishes a job and the worker trains and evaluates the model.
+- [x] **§3.3, pp. 4–5** Configure Compose services in `.env` and pass the Flutter API address through `API_BASE_URL`.
+- [x] **§5, p. 6** Document evaluator credentials and startup instructions.
+- [x] **§7.2, p. 8** Automatically refresh notifications while their screen is open.
+- [x] **§9.2, p. 10** Document the implemented recommendation algorithm in [recommender-dokumentacija.md](recommender-dokumentacija.md).
+- [x] **§§2.2 and 3.1, pp. 2–3** Manage regions, route categories, and support topics in the administration app. Route and support forms use the database choices and existing routes retain their regions through migration.
+- [x] **§§2.3, 5, 6 and 7.2, pp. 2, 6–8** Add rider photos and announcement images, validate JPEG and PNG contents, and authorize image access by rider visibility or announcement audience.
+- [x] **§§2.4, 3.4 and 8.2, pp. 2, 5, 9** Bound and paginate lists, add search parameters for administrative data, and project response DTOs instead of returning database entities.
+- [x] **§7, p. 8** Enforce ride and registration transitions, reject scheduling and registration overlaps, require a decline reason, notify the rider, and record who changed the registration and when.
+- [x] **§9.2.1, p. 11** Build the Android release and verify evaluator sign-in and the route list on AVD using `10.0.2.2`.
+- [x] **§9.2, pp. 10–11** Prepare and verify the AES-encrypted evaluation configuration archive.
+- [ ] **§§4, 6, and 9.2.2, pp. 5–7, 11** Build and run the Windows release and finish the manual desktop form and print checks.
+- [ ] **§§9.1–9.2, pp. 9–12** Combine the verified Android and Windows builds in one ZIP, confirm the public repository, publish the immutable release, and submit its exact tag link and the archive password in DLWMS.
+
 ## Start the core
 
 ### SQL Server with Docker Compose
 
-1. Copy `.env.example` to `.env` and set `MOTOBUDDY_SQL_PASSWORD` and `MOTOBUDDY_JWT_KEY`. Use a strong SQL Server password and generate the signing key with `openssl rand -hex 32`.
-2. For road routing, set `MOTOBUDDY_ROUTING_URL` to an OSRM server reachable from the API container, including any provider prefix. The API calls the OSRM `driving` profile with longitude/latitude coordinates and requests full GeoJSON geometry. [OSRM API documentation](https://project-osrm.org/docs/v5.24.0/api/)
-3. To bootstrap the first administrator, set `MOTOBUDDY_ADMIN_EMAIL` and `MOTOBUDDY_ADMIN_PASSWORD` before startup. Public registration creates rider accounts.
-4. Run `docker compose up --build`. The API applies the SQL Server migrations to `IB220319` and serves Swagger at [localhost:5130/swagger](http://localhost:5130/swagger).
+1. Restore the evaluation `.env` from the encrypted submission archive, or copy `.env.example` to `.env` and fill in `MOTOBUDDY_SQL_PASSWORD`, `MOTOBUDDY_JWT_KEY`, and `MOTOBUDDY_RABBIT_PASSWORD`. Use a strong SQL Server password and generate the signing key with `openssl rand -hex 32`.
+2. If you create your own `.env`, set `MOTOBUDDY_ROUTING_URL` to an OSRM server reachable from the API container, including any provider prefix. The evaluation archive uses the FOSSGIS routing demo at one request per second for light testing. [OSRM API documentation](https://project-osrm.org/docs/v5.24.0/api/) · [FOSSGIS demo usage policy](https://routing.openstreetmap.de/about.html)
+3. Run `docker compose up --build -d --wait`. The API migrates database `220319`. Open [Swagger](http://localhost:5130/swagger) and use `docker compose logs api worker` to inspect API and training jobs.
+4. For password recovery in the evaluation stack, enter `mobile@motobuddy.test` in **Forgot password?** and open [Mailpit](http://localhost:8025). The code expires after 20 minutes. Set the SMTP variables in `.env` if you use an external mail server.
+
+| App | Username | Password |
+| --- | --- | --- |
+| Windows administrator | `desktop` | `test` |
+| Android rider | `mobile` | `test` |
+
+The evaluation accounts and sample data are enabled by `MOTOBUDDY_EVALUATION_SEED=true` in the local Compose stack. Use `MOTOBUDDY_EVALUATION_SEED=false` on a fresh database for deployments outside evaluation. Set `MOTOBUDDY_ADMIN_EMAIL` and `MOTOBUDDY_ADMIN_PASSWORD` to bootstrap a private administrator.
 
 ### Local development with SQLite
 
@@ -78,6 +106,9 @@ Ride capacity counts accepted participants in addition to the organizer. A ride 
 export ASPNETCORE_ENVIRONMENT=Development
 export ASPNETCORE_URLS=http://localhost:5130
 export Jwt__Key="$(openssl rand -hex 32)"
+export Database__Provider=Sqlite
+export ConnectionStrings__Motobuddy='Data Source=motobuddy.db'
+export Cors__AllowedOrigins='http://127.0.0.1:5173,http://127.0.0.1:5174'
 # Set Routing__BaseUrl to your OSRM endpoint to enable route planning.
 dotnet run --project src/Motobuddy.WebAPI
 ```
@@ -94,10 +125,53 @@ From `ui/motobuddy_rider` with Flutter 3.50 or newer:
 
 ```bash
 flutter pub get
-flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173 --dart-define=API_BASE_URL=http://127.0.0.1:5130
 ```
 
-Open [localhost:5173](http://localhost:5173) and create a rider account. The app uses the API at `http://localhost:5130` for the browser and `http://10.0.2.2:5130` for the Android emulator by default. For another backend address, pass `--dart-define=API_BASE_URL=...`. For Android, start an emulator, run `flutter devices`, then use `flutter run -d <device-id>`.
+Open [127.0.0.1:5173](http://127.0.0.1:5173) and sign in or create a rider account. For Android, start an emulator, run `flutter devices`, then use `flutter run -d <device-id> --dart-define=API_BASE_URL=http://10.0.2.2:5130`.
+
+### Physical Android phone with Windows Flutter and a WSL backend
+
+Keep Docker Compose running in WSL and open [Swagger](http://localhost:5130/swagger) in your Windows browser. Enable USB debugging on the phone, connect it with a data cable, and accept the debugging prompt.
+
+Build from a Windows drive. When Windows Flutter launches from a WSL network path such as `\\wsl.localhost\Ubuntu\...`, its batch launcher can lose the project directory. The following PowerShell commands copy just the rider app to Windows. Re-run the copy after editing the WSL source.
+
+```powershell
+$src = (wsl.exe wslpath -w /home/ali/tinkering/motobuddy.ba-rs2/ui/motobuddy_rider).Trim()
+$dst = Join-Path $env:USERPROFILE 'motobuddy-android-test'
+robocopy $src $dst /E /XD .dart_tool build .gradle /XF local.properties .flutter-plugins-dependencies
+if ($LASTEXITCODE -ge 8) { throw 'Copy failed. See the Robocopy output.' }
+Set-Location $dst
+flutter pub get
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb devices
+```
+
+Replace `YOUR_PHONE_ID` with the phone ID shown by ADB.
+
+```powershell
+& $adb -s YOUR_PHONE_ID reverse tcp:5130 tcp:5130
+flutter run -d YOUR_PHONE_ID --dart-define=API_BASE_URL=http://127.0.0.1:5130
+```
+
+If the build stops at `sdkmanager.bat` with `Unable to load jimage library`, open **Tools → SDK Manager** in Windows Android Studio and enable **Show Package Details**. Under **SDK Platforms**, install **Android SDK Platform 36** for the app and **Android SDK Platform 35** for its Android dependencies. Under **SDK Tools**, install **NDK (Side by side) 28.2.13676358**. Then repeat `flutter run` from the Windows copy. [Android SDK Manager](https://developer.android.com/studio/intro/update#sdk-manager) · [Install a specific NDK version](https://developer.android.com/studio/projects/install-ndk)
+
+If Windows Application Control blocks `impellerc.exe`, you can build the debug APK in WSL with the Linux Flutter and Android SDK, then install it over USB. From the rider directory in WSL, run the following command.
+
+```bash
+flutter build apk --debug --dart-define=API_BASE_URL=http://127.0.0.1:5130
+```
+
+In Windows PowerShell, use the same phone ID and ADB from above to install and open the app.
+
+```powershell
+$apk = (wsl.exe wslpath -w /home/ali/tinkering/motobuddy.ba-rs2/ui/motobuddy_rider/build/app/outputs/flutter-apk/app-debug.apk).Trim()
+& $adb -s YOUR_PHONE_ID reverse tcp:5130 tcp:5130
+& $adb -s YOUR_PHONE_ID install -r $apk
+& $adb -s YOUR_PHONE_ID shell am start -n ba.motobuddy.motobuddy_rider/.MainActivity
+```
+
+[Windows and WSL file placement](https://learn.microsoft.com/en-us/windows/wsl/filesystems) · [Android USB port forwarding](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server#adb-reverse)
 
 Use **Routes** to find routes or tap the map to plan one. Use **Rides** to schedule a ride or request a spot. Sign in with a second account to test the organizer and participant actions separately. The **Profile** screen lists your routes, favorites, and rides. Open the bell icon to view ride notifications.
 
@@ -127,12 +201,12 @@ From `ui/motobuddy_admin` with Flutter 3.50 or newer:
 
 ```bash
 flutter pub get
-flutter run -d windows
+flutter run -d windows --dart-define=API_BASE_URL=http://localhost:5130
 ```
 
-Use `-d linux` on a Linux machine with the Flutter desktop build tools installed. For a browser preview, run `flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5174` and open [localhost:5174](http://localhost:5174). The admin app uses `http://localhost:5130` by default. For another API address, pass `--dart-define=API_BASE_URL=...`.
+Use `-d linux` on a Linux machine with the Flutter desktop build tools installed. For a browser preview, run `flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5174 --dart-define=API_BASE_URL=http://127.0.0.1:5130` and open [127.0.0.1:5174](http://127.0.0.1:5174).
 
-Use **Dashboard** to filter metrics by date, open the relevant records, or save a CSV. **Users**, **Routes**, and **Rides** show administrative actions and history. **Reports** shows the reported content alongside merge and decision controls. **Support** separates rider-visible replies from staff notes. **Announcements** previews the message before publication and keeps expired entries in administrative history.
+Use **Dashboard** to filter metrics by date, open the relevant records, save a CSV, or download and print either PDF report. **Categories** manages regions, styles, surfaces, and difficulty levels. **Users**, **Routes**, and **Rides** show administrative actions and history. **Reports** shows the reported content alongside merge and decision controls. **Support** separates rider-visible replies from staff notes. **Announcements** previews the message and its image before publication and keeps expired entries in administrative history.
 
 ## Recommendations and model administration
 
@@ -140,9 +214,29 @@ Riders can open **Recommendations** on **Home**. **Why recommended?** explains w
 
 In the admin app, open **Recommendations** and choose **Train a new model**. Training runs in the background. The version history shows the interaction count, training and holdout pair counts, completion time, and measured RMSE and MAE. Baseline RMSE is the error of predicting the training-set mean. All errors use a 1–5 interest scale. Use **Activate this version** to deploy any validated version or roll back to an earlier one. Training never changes which version riders use.
 
-Training combines public route ratings, favorites, route and ride reactions, dismissal feedback, verified reviews, and confirmed attendance. The API averages weighted signals per rider–route pair and holds out up to roughly 20% of pairs for evaluation while retaining every evaluated rider and route in training. It then fits the deployable model on all eligible pairs. If there is too little overlap for a holdout, the version records the reason and remains unavailable for activation. New riders and routes without model evidence use visible public ratings, favorites, and recency as a fallback. [ML.NET matrix factorization](https://learn.microsoft.com/en-us/dotnet/machine-learning/tutorials/movie-recommendation)
+Training combines public route ratings, favorites, route and ride reactions, dismissal feedback, verified reviews, and confirmed attendance. The recommendation worker averages weighted signals per rider–route pair and holds out up to roughly 20% of pairs for evaluation while retaining every evaluated rider and route in training. It then fits the deployable model on all eligible pairs. If there is too little overlap for a holdout, the version records the reason and remains unavailable for activation. New riders and routes without model evidence use visible public ratings, favorites, and recency as a fallback. [Recommendation documentation](recommender-dokumentacija.md)
+
+## Prepare the submission release
+
+Run **RSII release builds** under GitHub Actions to prepare one `fit-build-YYYY-MM-DD.zip`. The workflow builds the Android APK with the emulator API address and the Windows admin app with the localhost API address. Download the **rsii-submission** artifact and extract the inner release ZIP.
+
+The local evaluation files are in `.artifacts/submission/`. The archive is named `.env-tajne.zip`, and its password is stored separately in `archive-password.txt`. The Windows release can also be built from `ui/motobuddy_admin` on a Windows workstation with the Visual Studio **Desktop development with C++** workload installed.
+
+```powershell
+flutter clean
+flutter pub get --enforce-lockfile
+flutter build windows --release --dart-define=API_BASE_URL=http://localhost:5130
+```
+
+1. Check that the ZIP contains `ui/motobuddy_rider/build/app/outputs/flutter-apk/app-release.apk` and the entire `ui/motobuddy_admin/build/windows/x64/runner/Release/` folder.
+2. Start Docker Compose from a clean checkout, install the APK on an Android Virtual Device, launch the Windows EXE, and test both with the evaluation accounts.
+3. Put the evaluation `.env` in a password-protected `.env-tajne.zip` at the repository root. Keep the plaintext `.env` out of source control and the build ZIP.
+4. In the public GitHub repository, enable release immutability and create a draft release tagged `predaja-YYYY-MM-DD`. Attach the single verified build ZIP and publish the draft once its assets are correct.
+5. In DLWMS, submit the exact `/releases/tag/predaja-YYYY-MM-DD` link and the configuration archive password.
 
 ## Verify the backend
+
+The Docker stack was verified against live SQL Server through Phase 5. The containerized API applied the migrations, saved test routes and ratings, trained and evaluated an ML.NET model, and served a personalized recommendation after administrator activation.
 
 ```bash
 dotnet build

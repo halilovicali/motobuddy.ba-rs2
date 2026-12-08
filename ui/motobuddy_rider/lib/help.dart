@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'photos.dart';
+import 'routes.dart' show categories;
 import 'widgets.dart';
 
 Future<void> reportContent(
@@ -40,7 +42,12 @@ class _SupportScreenState extends State<SupportScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('Support'),
-      actions: [TextButton(onPressed: create, child: const Text('New ticket'))],
+      actions: [
+        TextButton(
+          onPressed: () => perform(context, create),
+          child: const Text('New ticket'),
+        ),
+      ],
     ),
     body: Entries(
       key: ValueKey(revision),
@@ -60,9 +67,17 @@ class _SupportScreenState extends State<SupportScreen> {
   );
 
   Future<void> create() async {
+    final topics = (await categories(
+      widget.api,
+    )).where((row) => row['kind'] == 'SupportTopic').toList();
+    if (!mounted) return;
+    if (topics.isEmpty)
+      throw ApiError(
+        'An administrator must add an active support topic before you can open a ticket.',
+      );
     final ticket = await showDialog<Json>(
       context: context,
-      builder: (_) => const _HelpForm(),
+      builder: (_) => _HelpForm(topics: topics),
     );
     if (ticket == null || !mounted) return;
     await perform(context, () async {
@@ -81,12 +96,12 @@ class RiderTicket extends StatefulWidget {
 }
 
 class _RiderTicketState extends State<RiderTicket> {
-  Future<Json> load() => widget.api.object('help/tickets/${widget.id}');
+  Future<Json> load() => widget.api.ticket('help/tickets/${widget.id}');
   late Future<Json> data = load();
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text('Ticket #${widget.id}'),
+      title: const Text('Support ticket'),
       actions: [
         IconButton(
           icon: const Icon(Icons.refresh),
@@ -118,8 +133,9 @@ class _RiderTicketState extends State<RiderTicket> {
 }
 
 class _HelpForm extends StatefulWidget {
-  const _HelpForm({this.report = false});
+  const _HelpForm({this.report = false, this.topics = const []});
   final bool report;
+  final List<Json> topics;
   @override
   State<_HelpForm> createState() => _HelpFormState();
 }
@@ -128,7 +144,7 @@ class _HelpFormState extends State<_HelpForm> {
   final form = GlobalKey<FormState>();
   final title = TextEditingController();
   final description = TextEditingController();
-  String category = 'Technical issue';
+  int? category;
 
   @override
   void dispose() {
@@ -152,19 +168,19 @@ class _HelpFormState extends State<_HelpForm> {
             limit: widget.report ? 500 : 120,
           ),
           if (!widget.report)
-            DropdownButtonFormField<String>(
+            DropdownButtonFormField<int>(
               initialValue: category,
               decoration: const InputDecoration(labelText: 'Category'),
               items: [
-                for (final value in [
-                  'Technical issue',
-                  'Account',
-                  'Route or ride',
-                  'Other',
-                ])
-                  DropdownMenuItem(value: value, child: Text(value)),
+                for (final row in widget.topics)
+                  DropdownMenuItem(
+                    value: row['id'] as int,
+                    child: Text(row['name'] as String),
+                  ),
               ],
-              onChanged: (value) => category = value!,
+              onChanged: (value) => category = value,
+              validator: (value) =>
+                  value == null ? 'Choose a support topic' : null,
             ),
           const SizedBox(height: 12),
           FormFieldText(
@@ -187,7 +203,7 @@ class _HelpFormState extends State<_HelpForm> {
           Navigator.pop(context, <String, dynamic>{
             (widget.report ? 'reason' : 'title'): title.text.trim(),
             'description': description.text.trim(),
-            if (!widget.report) 'category': category,
+            if (!widget.report) 'categoryId': category,
           });
         },
         child: const Text('Submit'),
@@ -205,12 +221,24 @@ class PlatformNotices extends StatelessWidget {
     empty: 'No account notices or announcements',
     load: () async {
       final data = await Future.wait([
-        api.request('help/announcements'),
+        api.page('help/announcements'),
         api.page('help/notices'),
       ]);
-      return [...(data[0] as List).cast<Json>(), ...(data[1] as List<Json>)];
+      return [
+        ...data[0].map((item) => {...item, 'announcement': true}),
+        ...data[1],
+      ];
     },
     tile: (context, notice, _) => ListTile(
+      leading: notice['announcement'] == true
+          ? ApiPhoto(
+              api,
+              "help/announcements/${notice['id']}/image",
+              width: 62,
+              height: 48,
+              icon: Icons.campaign_outlined,
+            )
+          : null,
       title: Text((notice['title'] ?? notice['text']) as String),
       subtitle: Text(
         (notice['body'] ?? localDate(context, notice['createdAt'] as String))

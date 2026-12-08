@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Motobuddy.Model;
 using Motobuddy.Model.Responses;
+using Motobuddy.Model.Requests;
 using Motobuddy.Services.Recommendations;
 
 namespace Motobuddy.WebAPI.Controllers;
@@ -27,7 +28,7 @@ public sealed class RecommendationsController(RecommendationService recommendati
 public sealed class RecommendationAdministrationController(RecommendationService recommendations) : RiderControllerBase
 {
     [HttpGet]
-    public Task<RecommendationDashboard> Dashboard(CancellationToken ct) => recommendations.DashboardAsync(ct);
+    public Task<RecommendationDashboard> Dashboard([FromQuery] PageQuery page, CancellationToken ct) => recommendations.DashboardAsync(page, ct);
 
     [HttpPost("train")]
     public async Task<IActionResult> Train(CancellationToken ct) =>

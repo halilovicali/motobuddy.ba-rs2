@@ -24,13 +24,16 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
             .Select(x => new AdminRider(x.Id, x.DisplayName, x.Email, x.Role.ToString(),
                 x.IsActive || x.SuspendedUntil != null && x.SuspendedUntil <= now ? "Active"
                     : x.SuspendedUntil != null ? "Suspended" : "Deactivated", x.SuspendedUntil, x.CreatedAt,
-                x.MotorcycleType, x.Interests))
+                x.MotorcycleType, x.Interests, db.RiderPhotos.Any(photo => photo.RiderId == x.Id)))
             .ToPageAsync(filter, ct);
     }
 
-    public Task<PageResult<AdminAudit>> HistoryAsync(string kind, int id, PageQuery page, CancellationToken ct) =>
+    public Task<PageResult<AdminAuditResponse>> HistoryAsync(string kind, int id, PageQuery page, CancellationToken ct) =>
         db.Audit.AsNoTracking().Where(x => x.Target == kind && x.TargetId == id)
-            .OrderByDescending(x => x.Id).ToPageAsync(page, ct);
+            .OrderByDescending(x => x.Id)
+            .Select(x => new AdminAuditResponse(db.Riders.Where(r => r.Id == x.AdministratorId)
+                .Select(r => r.DisplayName).FirstOrDefault() ?? "Administrator", x.Action, x.Reason, x.CreatedAt))
+            .ToPageAsync(page, ct);
 
     public Task AccountAsync(int admin, int id, AccountAction request, CancellationToken ct) =>
         TransactionAsync(async () =>
@@ -63,7 +66,7 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
         var now = Now;
         var reports = db.ContentReports.Where(x => x.Target == kind);
         var categoryName = filter.CategoryName;
-        var routes = db.Routes.Where(x => (filter.Region == null || x.Region == filter.Region)
+        var routes = db.Routes.Where(x => (filter.Region == null || x.RegionCategory.Name == filter.Region)
             && (categoryName == null || "Style: " + x.Style.Name == categoryName
                 || "Surface: " + x.Surface.Name == categoryName || "Difficulty: " + x.Difficulty.Name == categoryName)
             && (filter.CategoryId == null || x.StyleId == filter.CategoryId
@@ -119,9 +122,8 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
                 if (action != "Cancel") ride.IsHidden = hidden;
                 ride.IsRemoved = removed;
                 ride.Version = Guid.NewGuid();
-                if ((removed || action == "Cancel") && ride.Status == RideStatus.Scheduled)
+                if ((action == "Cancel" || removed && ride.Status == RideStatus.Scheduled) && RideLifecycle.Cancel(ride))
                 {
-                    ride.Status = RideStatus.Cancelled;
                     var riders = await db.Participations.Where(x => x.RideId == id &&
                         (x.Status == ParticipationStatus.Accepted || x.Status == ParticipationStatus.Pending))
                         .Select(x => x.RiderId).ToListAsync(ct);
@@ -150,14 +152,20 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
         Audit(admin, kind, id, action, reason.Trim());
     }
 
-    public Task<PageResult<ContentReport>> ReportsAsync(AdminFilter filter, CancellationToken ct) =>
+    public Task<PageResult<AdminReportResponse>> ReportsAsync(AdminFilter filter, CancellationToken ct) =>
         Dates(db.ContentReports.AsNoTracking().Where(x => (filter.Status == null || x.Status == filter.Status)
+            && (filter.SameTargetAs == null || x.Id != filter.SameTargetAs && db.ContentReports.Any(target =>
+                target.Id == filter.SameTargetAs && target.Target == x.Target && target.TargetId == x.TargetId))
             && (filter.Search == null || x.Target.Contains(filter.Search) || x.Reason.Contains(filter.Search))),
-            x => x.CreatedAt, filter).OrderByDescending(x => x.Id).ToPageAsync(filter, ct);
+            x => x.CreatedAt, filter).OrderByDescending(x => x.Id).Select(ReportSummary).ToPageAsync(filter, ct);
 
-    public async Task<object> ReportAsync(int id, CancellationToken ct)
+    private static System.Linq.Expressions.Expression<Func<ContentReport, AdminReportResponse>> ReportSummary =>
+        x => new(x.Id, x.ReporterId, x.Reporter.DisplayName, x.Target, x.TargetId, x.Reason,
+            x.Description, x.Status, x.MergedIntoId, x.CreatedAt);
+
+    public async Task<ReportDetail> ReportAsync(int id, CancellationToken ct)
     {
-        var report = await db.ContentReports.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct)
+        var report = await db.ContentReports.AsNoTracking().Where(x => x.Id == id).Select(ReportSummary).SingleOrDefaultAsync(ct)
             ?? throw ServiceException.Missing("Report not found.");
         var targetId = report.TargetId;
         AdminReportTarget? content = report.Target switch
@@ -177,7 +185,7 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
                 .Select(x => new AdminReportTarget("Reported message", x.Text)).SingleOrDefaultAsync(ct),
             _ => null
         };
-        return new { Report = report, Content = content };
+        return new(report, content);
     }
 
     public Task DecideAsync(int admin, int id, ReportDecision request, CancellationToken ct) =>
@@ -209,8 +217,9 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
             Audit(admin, "report", id, action, request.Reason.Trim());
         }, ct);
 
-    public Task<List<PlatformSetting>> SettingsAsync(CancellationToken ct) =>
-        db.Settings.AsNoTracking().OrderBy(x => x.Key).ToListAsync(ct);
+    public Task<PageResult<SettingResponse>> SettingsAsync(SearchPage page, CancellationToken ct) =>
+        db.Settings.AsNoTracking().Where(x => page.Search == null || x.Key.Contains(page.Search)).OrderBy(x => x.Key)
+            .Select(x => new SettingResponse(x.Key, x.Value)).ToPageAsync(page, ct);
 
     public Task SettingAsync(int admin, string key, UpdateSetting request, CancellationToken ct) =>
         TransactionAsync(async () =>
@@ -250,10 +259,10 @@ public sealed class AdminService(MotobuddyDbContext db, TimeProvider clock)
             new("Open reports", await openReports.CountAsync(ct), "Reports"),
             new("Unresolved tickets", await openTickets.CountAsync(ct), "Support")
         };
-        var regions = await routes.GroupBy(x => x.Region).OrderBy(x => x.Key)
+        var regions = await routes.GroupBy(x => x.RegionCategory.Name).OrderBy(x => x.Key)
             .Select(x => new Metric("Routes — " + x.Key, x.Count(), "Routes", "region", x.Key)).ToListAsync(ct);
         regions.AddRange(await rides.Where(x => x.Route.Visibility == RouteVisibility.Public)
-            .GroupBy(x => x.Route.Region).OrderBy(x => x.Key)
+            .GroupBy(x => x.Route.RegionCategory.Name).OrderBy(x => x.Key)
             .Select(x => new Metric("Rides — " + x.Key, x.Count(), "Rides", "region", x.Key)).ToListAsync(ct));
         var userGrowth = await riders.GroupBy(x => new { x.CreatedAt.Year, x.CreatedAt.Month })
             .OrderBy(x => x.Key.Year).ThenBy(x => x.Key.Month)

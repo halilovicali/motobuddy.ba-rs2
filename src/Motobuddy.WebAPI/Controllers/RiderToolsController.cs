@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Motobuddy.Model.Requests;
 using Motobuddy.Model.Responses;
-using Motobuddy.Services.Database;
 using Motobuddy.Services.Services;
 
 namespace Motobuddy.WebAPI.Controllers;
@@ -10,7 +9,7 @@ namespace Motobuddy.WebAPI.Controllers;
 public sealed class RiderToolsController(RiderToolsService tools) : RiderControllerBase
 {
     [HttpGet("searches")]
-    public Task<IReadOnlyList<SavedSearch>> Searches(CancellationToken ct) => tools.SearchesAsync(RiderId, ct);
+    public Task<PageResult<SavedSearchResponse>> Searches([FromQuery] SearchPage page, CancellationToken ct) => tools.SearchesAsync(RiderId, page, ct);
     [HttpPost("searches")]
     public async Task<IActionResult> SaveSearch(SavedSearchRequest request, CancellationToken ct) =>
         StatusCode(201, await tools.SaveSearchAsync(RiderId, request, ct));
@@ -22,13 +21,13 @@ public sealed class RiderToolsController(RiderToolsService tools) : RiderControl
     }
 
     [HttpGet("preferences")]
-    public Task<RiderPreferences> Preferences(CancellationToken ct) => tools.PreferencesAsync(RiderId, ct);
+    public Task<PreferencesResponse> Preferences(CancellationToken ct) => tools.PreferencesAsync(RiderId, ct);
     [HttpPut("preferences")]
-    public Task<RiderPreferences> Preferences(PreferencesRequest request, CancellationToken ct) =>
+    public Task<PreferencesResponse> Preferences(PreferencesRequest request, CancellationToken ct) =>
         tools.UpdatePreferencesAsync(RiderId, request, ct);
 
     [HttpGet("notices")]
-    public Task<PageResult<FeatureNotice>> Notices([FromQuery] PageQuery page, CancellationToken ct) =>
+    public Task<PageResult<FeatureNoticeResponse>> Notices([FromQuery] PageQuery page, CancellationToken ct) =>
         tools.NoticesAsync(RiderId, page, ct);
     [HttpPut("notices/{id:int}/read")]
     public async Task<IActionResult> Read(int id, CancellationToken ct)
@@ -38,7 +37,7 @@ public sealed class RiderToolsController(RiderToolsService tools) : RiderControl
     }
 
     [HttpGet("routes/{id:int}/alerts")]
-    public Task<IReadOnlyList<RoadAlertResponse>> Alerts(int id, CancellationToken ct) => tools.AlertsAsync(id, RiderId, ct);
+    public Task<PageResult<RoadAlertResponse>> Alerts(int id, [FromQuery] SearchPage page, CancellationToken ct) => tools.AlertsAsync(id, RiderId, page, ct);
     [HttpPost("routes/{id:int}/alerts")]
     public async Task<IActionResult> Alert(int id, RoadAlertRequest request, CancellationToken ct)
     {

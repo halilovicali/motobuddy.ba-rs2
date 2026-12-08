@@ -10,4 +10,4 @@ public record RecommendationVersionResponse(int Id, int RequestedBy, string Stat
     int TrainingPairs, int EvaluationPairs, int RiderCount, int RouteCount,
     double? Rmse, double? Mae, double? BaselineRmse);
 public record RecommendationDashboard(int? ActiveVersion, DateTime? ActivatedAt,
-    IReadOnlyList<RecommendationVersionResponse> Versions);
+    IReadOnlyList<RecommendationVersionResponse> Versions, int Total, int Page, int PageSize);

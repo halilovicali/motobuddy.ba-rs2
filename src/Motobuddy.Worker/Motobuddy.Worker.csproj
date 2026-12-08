@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <ItemGroup>
+    <ProjectReference Include="../Motobuddy.Services/Motobuddy.Services.csproj" />
+  </ItemGroup>
+</Project>

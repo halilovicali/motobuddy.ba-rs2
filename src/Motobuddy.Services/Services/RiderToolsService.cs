@@ -10,14 +10,30 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
-    public async Task<IReadOnlyList<SavedSearch>> SearchesAsync(int riderId, CancellationToken ct) =>
-        await db.SavedSearches.AsNoTracking().Where(x => x.RiderId == riderId).OrderBy(x => x.Id).ToListAsync(ct);
+    public Task<PageResult<SavedSearchResponse>> SearchesAsync(int riderId, SearchPage page, CancellationToken ct) =>
+        db.SavedSearches.AsNoTracking().Where(x => x.RiderId == riderId && (page.Search == null || x.Label.Contains(page.Search)))
+            .OrderByDescending(x => x.Id).Select(x => new SavedSearchResponse(x.Id, x.Kind, x.Label, x.Name, x.Region,
+                x.StyleId, x.SurfaceId, x.DifficultyId, x.MinKm, x.MaxKm, x.MinRating, x.Pace, x.HasSpace))
+            .ToPageAsync(page, ct);
 
-    public async Task<SavedSearch> SaveSearchAsync(int riderId, SavedSearchRequest request, CancellationToken ct)
+    public async Task<SavedSearchResponse> SaveSearchAsync(int riderId, SavedSearchRequest request, CancellationToken ct)
     {
         var kind = AdminService.OneOf(request.Kind, "route", "ride");
         if (request.MinKm > request.MaxKm) throw ServiceException.Invalid("Minimum distance exceeds maximum distance.");
         if (request.Pace is RidePace pace && !Enum.IsDefined(pace)) throw ServiceException.Invalid("Choose a valid pace.");
+        var filters = new (int? Id, CategoryKind Kind)[]
+        {
+            (request.StyleId, CategoryKind.RidingStyle), (request.SurfaceId, CategoryKind.Surface),
+            (request.DifficultyId, CategoryKind.Difficulty)
+        };
+        var selected = filters.Where(x => x.Id != null).Select(x => x.Id!.Value).ToArray();
+        if (selected.Length > 0)
+        {
+            var matching = await db.Categories.Where(x => selected.Contains(x.Id) && x.IsActive)
+                .Select(x => new { x.Id, x.Kind }).ToListAsync(ct);
+            if (filters.Any(filter => filter.Id != null && !matching.Any(x => x.Id == filter.Id && x.Kind == filter.Kind)))
+                throw ServiceException.Invalid("Choose active categories that match the saved filters.");
+        }
         var search = new SavedSearch
         {
             RiderId = riderId, Kind = kind, Label = request.Label.Trim(), Name = request.Name?.Trim(), Region = request.Region?.Trim(),
@@ -26,16 +42,17 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
         };
         db.SavedSearches.Add(search);
         await db.SaveChangesAsync(ct);
-        return search;
+        return new(search.Id, search.Kind, search.Label, search.Name, search.Region, search.StyleId,
+            search.SurfaceId, search.DifficultyId, search.MinKm, search.MaxKm, search.MinRating, search.Pace, search.HasSpace);
     }
 
     public async Task DeleteSearchAsync(int riderId, int id, CancellationToken ct) =>
         await db.SavedSearches.Where(x => x.Id == id && x.RiderId == riderId).ExecuteDeleteAsync(ct);
 
-    public async Task<RiderPreferences> PreferencesAsync(int riderId, CancellationToken ct) =>
-        await db.Preferences.AsNoTracking().SingleOrDefaultAsync(x => x.RiderId == riderId, ct) ?? new() { RiderId = riderId };
+    public async Task<PreferencesResponse> PreferencesAsync(int riderId, CancellationToken ct) =>
+        ToPreferences(await db.Preferences.AsNoTracking().SingleOrDefaultAsync(x => x.RiderId == riderId, ct) ?? new());
 
-    public async Task<RiderPreferences> UpdatePreferencesAsync(int riderId, PreferencesRequest request, CancellationToken ct)
+    public async Task<PreferencesResponse> UpdatePreferencesAsync(int riderId, PreferencesRequest request, CancellationToken ct)
     {
         var prefs = await db.Preferences.FindAsync([riderId], ct);
         if (prefs is null)
@@ -51,8 +68,11 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException e) when (e.IsUniqueViolation())
         { throw ServiceException.Conflict("Preferences changed. Retry your update."); }
-        return prefs;
+        return ToPreferences(prefs);
     }
+
+    private static PreferencesResponse ToPreferences(RiderPreferences prefs) =>
+        new(prefs.RideRegistration, prefs.RideChanges, prefs.Messages, prefs.SavedSearches, prefs.Announcements);
 
     private IQueryable<FeatureNotice> VisibleNotices(int riderId)
     {
@@ -70,8 +90,11 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
                     || x.Kind == "rideChange" && !p.RideChanges)));
     }
 
-    public Task<PageResult<FeatureNotice>> NoticesAsync(int riderId, PageQuery page, CancellationToken ct) =>
-        VisibleNotices(riderId).AsNoTracking().OrderByDescending(x => x.Id).ToPageAsync(page, ct);
+    public Task<PageResult<FeatureNoticeResponse>> NoticesAsync(int riderId, PageQuery page, CancellationToken ct) =>
+        VisibleNotices(riderId).AsNoTracking().OrderByDescending(x => x.Id)
+            .Select(x => new FeatureNoticeResponse(x.Id, x.RouteId, x.RideId, x.PeerId, x.Kind,
+                x.Kind == "message" ? "New message" : x.Kind == "savedSearch" ? "Saved search match" : "Ride update",
+                x.Text, x.IsRead, x.CreatedAt)).ToPageAsync(page, ct);
 
     public async Task MarkReadAsync(int riderId, int id, CancellationToken ct)
     {
@@ -80,7 +103,7 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
             throw ServiceException.Missing("Notification not available.");
     }
 
-    internal async Task RoutePublishedAsync(MotorcycleRoute route, CancellationToken ct)
+    internal async Task RoutePublishedAsync(MotorcycleRoute route, string regionName, CancellationToken ct)
     {
         var searches = await MatchableSearches("route", route.AuthorId, ct);
         var ratings = route.Id == 0 ? [] : await db.Ratings.AsNoTracking().Where(x => x.RouteId == route.Id && x.Rider.IsActive)
@@ -88,7 +111,7 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
         var ratingAuthors = ratings.Select(x => x.RiderId).Distinct().ToArray();
         var ratingBlocks = await db.Blocks.AsNoTracking().Where(x => ratingAuthors.Contains(x.BlockerId)
             || ratingAuthors.Contains(x.BlockedId)).ToListAsync(ct);
-        foreach (var search in searches.Where(x => Contains(route.Name, x.Name) && Contains(route.Region, x.Region)
+        foreach (var search in searches.Where(x => Contains(route.Name, x.Name) && Contains(regionName, x.Region)
             && (x.StyleId == null || route.StyleId == x.StyleId) && (x.SurfaceId == null || route.SurfaceId == x.SurfaceId)
             && (x.DifficultyId == null || route.DifficultyId == x.DifficultyId)
             && (x.MinKm == null || route.DistanceMeters >= x.MinKm * 1000)
@@ -110,7 +133,7 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
         var searches = await MatchableSearches("ride", ride.OrganizerId, ct);
         var blockedByAuthor = await db.BlockedPeers(ride.Route.AuthorId).ToListAsync(ct);
         foreach (var search in searches.Where(x => Contains(ride.Title, x.Name)
-            && (!HasValue(x.Region) || ride.Route.Visibility == RouteVisibility.Public && Contains(ride.Route.Region, x.Region))
+            && (!HasValue(x.Region) || ride.Route.Visibility == RouteVisibility.Public && Contains(ride.Route.RegionCategory.Name, x.Region))
             && (x.Pace == null || x.Pace == ride.Pace) && !blockedByAuthor.Contains(x.RiderId))
             .GroupBy(x => x.RiderId).Select(x => x.First()))
             db.FeatureNotices.Add(new FeatureNotice { RiderId = search.RiderId, Kind = "savedSearch", Ride = ride,
@@ -137,14 +160,15 @@ public sealed class RiderToolsService(MotobuddyDbContext db, TimeProvider clock)
                 Text = kind == "ride" ? "New message in a ride chat" : "New direct message", CreatedAt = Now });
     }
 
-    public async Task<IReadOnlyList<RoadAlertResponse>> AlertsAsync(int routeId, int riderId, CancellationToken ct)
+    public async Task<PageResult<RoadAlertResponse>> AlertsAsync(int routeId, int riderId, SearchPage page, CancellationToken ct)
     {
         var now = Now;
         await RequireRouteAsync(routeId, riderId, ct);
         return await db.RoadAlerts.AsNoTracking().Where(x => x.RouteId == routeId && x.ExpiresAt > now && !x.IsHidden
             && x.Rider.IsActive && !db.BlockedPeers(riderId).Contains(x.RiderId))
-            .OrderByDescending(x => x.Id).Take(100)
-            .Select(x => new RoadAlertResponse(x.Id, x.RiderId, x.Rider.DisplayName, x.Kind, x.Text, x.ExpiresAt)).ToListAsync(ct);
+            .Where(x => page.Search == null || x.Text.Contains(page.Search))
+            .OrderByDescending(x => x.Id)
+            .Select(x => new RoadAlertResponse(x.Id, x.RiderId, x.Rider.DisplayName, x.Kind, x.Text, x.ExpiresAt)).ToPageAsync(page, ct);
     }
 
     public async Task SubmitAlertAsync(int routeId, int riderId, RoadAlertRequest request, CancellationToken ct)

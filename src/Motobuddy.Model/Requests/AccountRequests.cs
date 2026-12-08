@@ -8,7 +8,7 @@ public record RegisterRequest(
     [Required, StringLength(128, MinimumLength = 8)] string Password);
 
 public record LoginRequest(
-    [Required, EmailAddress, StringLength(254)] string Email,
+    [Required, StringLength(254)] string Email,
     [Required, StringLength(128)] string Password);
 
 public record UpdateProfileRequest(
@@ -16,7 +16,21 @@ public record UpdateProfileRequest(
     [StringLength(80)] string? MotorcycleType,
     [StringLength(500)] string? Interests);
 
+public record ChangePasswordRequest(
+    [Required, StringLength(128)] string CurrentPassword,
+    [Required, StringLength(128, MinimumLength = 8)] string NewPassword,
+    [Required, StringLength(128)] string ConfirmPassword);
+
+public record RequestPasswordRecovery(
+    [Required, EmailAddress, StringLength(254)] string Email);
+
+public record ResetPasswordRequest(
+    [Required, RegularExpression("^[a-fA-F0-9]{64}$", ErrorMessage = "Enter the 64-character code from the recovery email.")]
+    string Code,
+    [Required, StringLength(128, MinimumLength = 8)] string NewPassword,
+    [Required, StringLength(128)] string ConfirmPassword);
+
 public record CategoryRequest(
     [EnumDataType(typeof(CategoryKind))] CategoryKind Kind,
-    [Required, StringLength(60)] string Name,
+    [Required, StringLength(80)] string Name,
     bool IsActive = true);

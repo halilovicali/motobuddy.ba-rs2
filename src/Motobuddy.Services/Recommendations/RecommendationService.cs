@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Motobuddy.Model;
 using Motobuddy.Model.Responses;
+using Motobuddy.Model.Requests;
 using Motobuddy.Services.Database;
 using Motobuddy.Services.Services;
 
@@ -12,14 +13,13 @@ public sealed class RecommendationService(
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
-    public async Task<RecommendationDashboard> DashboardAsync(CancellationToken ct)
+    public async Task<RecommendationDashboard> DashboardAsync(PageQuery page, CancellationToken ct)
     {
         var active = await db.RecommendationDeployments.AsNoTracking().SingleAsync(ct);
-        var versions = await db.RecommendationVersions.AsNoTracking().Where(x => x.Id == active.VersionId)
-            .Select(ToVersion).ToListAsync(ct);
-        versions.AddRange(await db.RecommendationVersions.AsNoTracking().Where(x => x.Id != active.VersionId)
-            .OrderByDescending(x => x.Id).Select(ToVersion).ToListAsync(ct));
-        return new(active.VersionId, active.ActivatedAt, versions);
+        var versions = await db.RecommendationVersions.AsNoTracking()
+            .OrderByDescending(x => x.Id == active.VersionId).ThenByDescending(x => x.Id)
+            .Select(ToVersion).ToPageAsync(page, ct);
+        return new(active.VersionId, active.ActivatedAt, versions.Items, versions.Total, versions.Page, versions.PageSize);
     }
 
     public async Task<RecommendationVersionResponse> RequestAsync(int administrator, CancellationToken ct)
@@ -66,7 +66,7 @@ public sealed class RecommendationService(
             && !dismissed.Any(f => f.Kind == "route" && f.ItemId == x.Id));
         var attendance = db.Participations.Where(x => x.RiderId == riderId && x.Attended && !x.Ride.IsHidden);
         var routes = await candidates.AsNoTracking().Select(x => new Candidate(
-            x.Id, x.Name, x.Region, x.DistanceMeters, x.PublishedAt ?? x.CreatedAt, x.AuthorId == riderId,
+            x.Id, x.Name, x.RegionCategory.Name, x.DistanceMeters, x.PublishedAt ?? x.CreatedAt, x.AuthorId == riderId,
             x.Ratings.Where(r => r.Rider.IsActive && !blocked.Contains(r.RiderId)).Average(r => (double?)r.Stars),
             x.Ratings.Count(r => r.Rider.IsActive && !blocked.Contains(r.RiderId)),
             x.Favorites.Count(f => f.Rider.IsActive && !blocked.Contains(f.RiderId)),

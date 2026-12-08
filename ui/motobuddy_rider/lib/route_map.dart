@@ -72,14 +72,38 @@ class RouteMap extends StatelessWidget {
           alignment: Alignment.bottomRight,
           child: Material(
             color: Theme.of(context).colorScheme.surface,
-            child: InkWell(
-              onTap: () => launchUrl(
-                Uri.parse('https://www.openstreetmap.org/copyright'),
-              ),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Text('© OpenStreetMap contributors'),
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                InkWell(
+                  onTap: () => launchUrl(
+                    Uri.parse('https://www.openstreetmap.org/copyright'),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    child: Text('© OpenStreetMap contributors'),
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    final site = Uri.https('www.openstreetmap.org', '/edit');
+                    final point = (geometry.isNotEmpty ? geometry : waypoints)
+                        .firstOrNull;
+                    launchUrl(
+                      point == null
+                          ? site
+                          : site.replace(
+                              fragment:
+                                  'map=15/${point.latitude}/${point.longitude}',
+                            ),
+                    );
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    child: Text('Fix the map'),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

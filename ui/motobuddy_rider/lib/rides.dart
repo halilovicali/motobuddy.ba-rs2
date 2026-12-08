@@ -6,6 +6,7 @@ import 'discussion.dart';
 import 'messages.dart';
 import 'route_map.dart';
 import 'rider_tools_ui.dart';
+import 'routes.dart' show RoutePlanner;
 import 'widgets.dart';
 
 class RidesView extends StatefulWidget {
@@ -22,9 +23,11 @@ class _RidesViewState extends State<RidesView> {
   Map<String, String> filters = {};
 
   Future<void> editFilters() async {
+    final all = await widget.api.page('categories');
+    if (!mounted) return;
     final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (_) => _RideFilters(filters),
+      builder: (_) => _RideFilters(filters, all),
     );
     if (result != null && mounted)
       setState(() {
@@ -43,7 +46,7 @@ class _RidesViewState extends State<RidesView> {
           runSpacing: 8,
           children: [
             OutlinedButton(
-              onPressed: editFilters,
+              onPressed: () => perform(context, editFilters),
               child: Text(
                 filters.isEmpty ? 'Filters' : 'Filters (${filters.length})',
               ),
@@ -389,12 +392,19 @@ class _ParticipantsScreenState extends State<ParticipantsScreen> {
   bool busy = false;
 
   Future<void> change(Json entry, VoidCallback refresh, bool? accept) async {
+    final reason = accept == false
+        ? await showDialog<String>(
+            context: context,
+            builder: (_) => const _DeclineRegistrationDialog(),
+          )
+        : null;
+    if (!mounted || (accept == false && reason == null)) return;
     setState(() => busy = true);
     await perform(context, () async {
       await widget.api.request(
         '$path/${entry['riderId']}',
         method: accept == null ? 'DELETE' : 'PUT',
-        body: accept == null ? null : {'accept': accept},
+        body: accept == null ? null : {'accept': accept, 'reason': reason},
       );
       if (mounted) refresh();
     });
@@ -409,7 +419,35 @@ class _ParticipantsScreenState extends State<ParticipantsScreen> {
       empty: 'No registrations yet',
       tile: (context, entry, refresh) => ListTile(
         title: Text(entry['riderName'] as String),
-        subtitle: Text(entry['status'] as String),
+        subtitle: Text(
+          [
+            entry['status'],
+            if (entry['decisionReason'] != null) entry['decisionReason'],
+          ].join(' · '),
+        ),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => Scaffold(
+              appBar: AppBar(
+                title: Text("${entry['riderName']}'s registration"),
+              ),
+              body: Entries(
+                load: () =>
+                    widget.api.page('$path/${entry['riderId']}/history'),
+                empty: 'No recorded changes',
+                tile: (context, event, _) => ListTile(
+                  title: Text("${event['status']} · ${event['actor']}"),
+                  subtitle: Text(
+                    [
+                      localDate(context, event['createdAt'] as String),
+                      if (event['reason'] != null) event['reason'],
+                    ].join(' · '),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
         trailing:
             !widget.canChange ||
                 !['Pending', 'Accepted'].contains(entry['status'])
@@ -431,6 +469,48 @@ class _ParticipantsScreenState extends State<ParticipantsScreen> {
               ),
       ),
     ),
+  );
+}
+
+class _DeclineRegistrationDialog extends StatefulWidget {
+  const _DeclineRegistrationDialog();
+
+  @override
+  State<_DeclineRegistrationDialog> createState() =>
+      _DeclineRegistrationDialogState();
+}
+
+class _DeclineRegistrationDialogState
+    extends State<_DeclineRegistrationDialog> {
+  final form = GlobalKey<FormState>();
+  final reason = TextEditingController();
+
+  @override
+  void dispose() {
+    reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Decline registration'),
+    content: Form(
+      key: form,
+      child: FormFieldText(reason, 'Reason for the rider', limit: 500),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Back'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (form.currentState!.validate())
+            Navigator.pop(context, reason.text.trim());
+        },
+        child: const Text('Decline'),
+      ),
+    ],
   );
 }
 
@@ -511,15 +591,7 @@ class _RideEditorState extends State<RideEditor> {
 
   Future<void> save() async {
     if (!form.currentState!.validate()) return;
-    final count = int.tryParse(capacity.text.trim());
-    if (count == null || count < 1 || count > 100) {
-      showError(context, 'Capacity must be a whole number between 1 and 100.');
-      return;
-    }
-    if (starts == null || !starts!.isAfter(DateTime.now())) {
-      showError(context, 'Choose a start time in the future.');
-      return;
-    }
+    final count = int.parse(capacity.text.trim());
     setState(() => busy = true);
     await perform(context, () async {
       final id = widget.existing?['id'];
@@ -548,87 +620,147 @@ class _RideEditorState extends State<RideEditor> {
     ),
     body: LoadView(
       routes,
-      (items) => Form(
-        key: form,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            DropdownButtonFormField<int>(
-              initialValue: items.containsKey(routeId) ? routeId : null,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Route'),
-              items: [
-                for (final route in items.entries)
-                  DropdownMenuItem(
-                    value: route.key,
-                    child: Text(
-                      '${route.value['name']} · ${route.value['region']}',
-                      overflow: TextOverflow.ellipsis,
+      (items) => items.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'A route is required before you can schedule a ride.',
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: () async {
+                        final saved = await Navigator.of(context).push<bool>(
+                          MaterialPageRoute(
+                            builder: (_) => RoutePlanner(widget.api),
+                          ),
+                        );
+                        if (saved == true && mounted)
+                          setState(() => routes = loadRoutes());
+                      },
+                      child: const Text('Plan a route'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Form(
+              key: form,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: items.containsKey(routeId) ? routeId : null,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Route'),
+                    items: [
+                      for (final route in items.entries)
+                        DropdownMenuItem(
+                          value: route.key,
+                          child: Text(
+                            '${route.value['name']} · ${route.value['region']}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() => routeId = value),
+                    validator: (value) =>
+                        value == null ? 'Choose a route first' : null,
+                  ),
+                  const SizedBox(height: 16),
+                  FormFieldText(title, 'Ride title', limit: 100),
+                  FormFieldText(place, 'Meeting place', limit: 200),
+                  FormFieldText(
+                    capacity,
+                    'Participant capacity',
+                    numeric: true,
+                    validator: (value) {
+                      final count = int.tryParse(value?.trim() ?? '');
+                      return count == null || count < 1 || count > 100
+                          ? 'Enter a whole number between 1 and 100.'
+                          : null;
+                    },
+                  ),
+                  FormField<DateTime>(
+                    initialValue: starts,
+                    validator: (value) =>
+                        value == null || !value.isAfter(DateTime.now())
+                        ? 'Choose a start time in the future.'
+                        : null,
+                    builder: (state) => InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Departure',
+                        errorText: state.errorText,
+                      ),
+                      child: TextButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                await chooseTime();
+                                if (state.mounted) state.didChange(starts);
+                              },
+                        icon: const Icon(Icons.calendar_today),
+                        label: Text(
+                          starts == null
+                              ? 'Choose date and time'
+                              : localDate(context, starts!.toIso8601String()),
+                        ),
+                      ),
                     ),
                   ),
-              ],
-              onChanged: busy
-                  ? null
-                  : (value) => setState(() => routeId = value),
-              validator: (value) =>
-                  value == null ? 'Choose a route first' : null,
-            ),
-            const SizedBox(height: 16),
-            FormFieldText(title, 'Ride title', limit: 100),
-            FormFieldText(place, 'Meeting place', limit: 200),
-            FormFieldText(capacity, 'Participant capacity', numeric: true),
-            OutlinedButton.icon(
-              onPressed: busy ? null : chooseTime,
-              icon: const Icon(Icons.calendar_today),
-              label: Text(
-                starts == null
-                    ? 'Choose date and time'
-                    : localDate(context, starts!.toIso8601String()),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: pace,
+                    decoration: const InputDecoration(labelText: 'Pace'),
+                    items: [
+                      for (final value in ['Relaxed', 'Moderate', 'Brisk'])
+                        DropdownMenuItem(value: value, child: Text(value)),
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() => pace = value!),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: approval,
+                    decoration: const InputDecoration(
+                      labelText: 'Registration',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'Open',
+                        child: Text('Open registration'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Manual',
+                        child: Text('Organizer approval'),
+                      ),
+                    ],
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() => approval = value!),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: busy ? null : save,
+                    child: Text(busy ? 'Saving…' : 'Save ride'),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: pace,
-              decoration: const InputDecoration(labelText: 'Pace'),
-              items: [
-                for (final value in ['Relaxed', 'Moderate', 'Brisk'])
-                  DropdownMenuItem(value: value, child: Text(value)),
-              ],
-              onChanged: busy ? null : (value) => setState(() => pace = value!),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: approval,
-              decoration: const InputDecoration(labelText: 'Registration'),
-              items: const [
-                DropdownMenuItem(
-                  value: 'Open',
-                  child: Text('Open registration'),
-                ),
-                DropdownMenuItem(
-                  value: 'Manual',
-                  child: Text('Organizer approval'),
-                ),
-              ],
-              onChanged: busy
-                  ? null
-                  : (value) => setState(() => approval = value!),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: busy ? null : save,
-              child: Text(busy ? 'Saving…' : 'Save ride'),
-            ),
-          ],
-        ),
-      ),
       retry: () => setState(() => routes = loadRoutes()),
     ),
   );
 }
 
 class _RideFilters extends StatefulWidget {
-  const _RideFilters(this.filters);
+  const _RideFilters(this.filters, this.categories);
+  final List<Json> categories;
   final Map<String, String> filters;
   @override
   State<_RideFilters> createState() => _RideFiltersState();
@@ -636,14 +768,13 @@ class _RideFilters extends StatefulWidget {
 
 class _RideFiltersState extends State<_RideFilters> {
   late final name = TextEditingController(text: widget.filters['name']);
-  late final region = TextEditingController(text: widget.filters['region']);
+  late String? region = widget.filters['region'];
   late var pace = widget.filters['pace'] ?? '';
   late bool space = widget.filters['hasSpace'] == 'true';
 
   @override
   void dispose() {
     name.dispose();
-    region.dispose();
     super.dispose();
   }
 
@@ -655,12 +786,7 @@ class _RideFiltersState extends State<_RideFilters> {
       mainAxisSize: MainAxisSize.min,
       children: [
         FormFieldText(name, 'Ride title', required: false, limit: 100),
-        FormFieldText(
-          region,
-          'Public route region',
-          required: false,
-          limit: 80,
-        ),
+        RegionPicker(widget.categories, region, (value) => region = value),
         DropdownButtonFormField<String>(
           initialValue: pace,
           decoration: const InputDecoration(labelText: 'Pace'),
@@ -688,7 +814,7 @@ class _RideFiltersState extends State<_RideFilters> {
       FilledButton(
         onPressed: () => Navigator.pop(context, <String, String>{
           if (name.text.trim().isNotEmpty) 'name': name.text.trim(),
-          if (region.text.trim().isNotEmpty) 'region': region.text.trim(),
+          if (region != null) 'region': region!,
           if (pace.isNotEmpty) 'pace': pace,
           if (space) 'hasSpace': 'true',
         }),

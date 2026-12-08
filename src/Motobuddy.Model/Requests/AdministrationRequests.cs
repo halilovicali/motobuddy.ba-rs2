@@ -10,7 +10,7 @@ public record FileReport([Required, StringLength(30)] string Target, [Range(1, i
 public record ReportDecision([Required] string Action, [Required, StringLength(1000)] string Reason, int? MergeIntoId,
     DateTimeOffset? Until);
 public record OpenTicket([Required, StringLength(120)] string Title,
-    [Required, StringLength(4000)] string Description, [Required, StringLength(60)] string Category);
+    [Required, StringLength(4000)] string Description, [Range(1, int.MaxValue)] int CategoryId);
 public record UpdateTicket([Required] string Status, [Required] string Priority, bool AssignToMe,
     [StringLength(4000)] string? Reply, [StringLength(4000)] string? InternalNote,
     [StringLength(1000)] string? Resolution);
@@ -25,6 +25,7 @@ public sealed class AdminFilter : PageQuery
     [StringLength(30)] public string? Status { get; set; }
     public int? AuthorId { get; set; }
     public int? CategoryId { get; set; }
+    [Range(1, int.MaxValue)] public int? SameTargetAs { get; set; }
     [StringLength(80)] public string? Region { get; set; }
     [StringLength(80)] public string? CategoryName { get; set; }
     [Range(0, int.MaxValue)] public int? MinReports { get; set; }

@@ -17,6 +17,8 @@ class _RecommendationModelsState extends State<RecommendationModels> {
   Object? error;
   bool loading = false;
   bool busy = false;
+  int page = 1;
+  static const pageSize = 20;
   late final Timer refreshTimer;
 
   @override
@@ -43,7 +45,9 @@ class _RecommendationModelsState extends State<RecommendationModels> {
     if (loading) return;
     loading = true;
     try {
-      final response = await widget.api.object('admin/recommendations');
+      final response = await widget.api.object(
+        'admin/recommendations?page=$page&pageSize=$pageSize',
+      );
       if (mounted)
         setState(() {
           dashboard = response;
@@ -61,7 +65,10 @@ class _RecommendationModelsState extends State<RecommendationModels> {
     setState(() => busy = true);
     await perform(context, () async {
       await widget.api.request('admin/recommendations/$path', method: method);
-      if (mounted) await load();
+      if (mounted) {
+        page = 1;
+        await load();
+      }
     });
     if (mounted) setState(() => busy = false);
   }
@@ -70,7 +77,7 @@ class _RecommendationModelsState extends State<RecommendationModels> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Activate model #$id?'),
+        title: const Text('Activate this model?'),
         content: const Text(
           'Rider recommendations will use this validated model. Earlier versions remain available.',
         ),
@@ -100,7 +107,7 @@ class _RecommendationModelsState extends State<RecommendationModels> {
       padding: const EdgeInsets.all(20),
       children: [
         Text(
-          active == null ? 'No active model' : 'Active model #$active',
+          active == null ? 'No active model' : 'Active recommendation model',
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         if (activated != null)
@@ -142,6 +149,33 @@ class _RecommendationModelsState extends State<RecommendationModels> {
           ),
         const SizedBox(height: 18),
         Text('Model versions', style: Theme.of(context).textTheme.titleLarge),
+        if ((dashboard?['total'] as int? ?? 0) > pageSize)
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous page',
+                onPressed: page == 1 || loading
+                    ? null
+                    : () {
+                        page--;
+                        load();
+                      },
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Text('Page ${dashboard?['page'] ?? page}'),
+              IconButton(
+                tooltip: 'Next page',
+                onPressed:
+                    page * pageSize >= (dashboard?['total'] as int) || loading
+                    ? null
+                    : () {
+                        page++;
+                        load();
+                      },
+                icon: const Icon(Icons.chevron_right),
+              ),
+            ],
+          ),
         if (dashboard != null && versions.isEmpty)
           const Text('No training runs yet.'),
         for (final row in versions)
@@ -149,7 +183,7 @@ class _RecommendationModelsState extends State<RecommendationModels> {
             child: ExpansionTile(
               initiallyExpanded: row['id'] == active,
               title: Text(
-                "Version #${row['id']} · ${row['status']}${row['id'] == active ? ' · Active' : ''}",
+                "Training run · ${row['status']}${row['id'] == active ? ' · Active' : ''}",
               ),
               subtitle: Text(
                 row['finishedAt'] == null

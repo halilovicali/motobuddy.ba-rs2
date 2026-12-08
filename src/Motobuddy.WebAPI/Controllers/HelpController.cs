@@ -20,7 +20,8 @@ public sealed class HelpController(SupportService support, CommunityService comm
         Ok(await support.TicketsAsync(RiderId, filter, ct));
 
     [HttpGet("tickets/{id:int}")]
-    public async Task<IActionResult> Ticket(int id, CancellationToken ct) => Ok(await support.TicketAsync(id, RiderId, ct));
+    public async Task<IActionResult> Ticket(int id, [FromQuery] PageQuery page, CancellationToken ct) =>
+        Ok(await support.TicketAsync(id, RiderId, page, ct));
 
     [HttpPost("tickets")]
     public async Task<IActionResult> Open(OpenTicket request, CancellationToken ct) =>
@@ -31,6 +32,13 @@ public sealed class HelpController(SupportService support, CommunityService comm
         Ok(await support.NoticesAsync(RiderId, page, ct));
 
     [HttpGet("announcements")]
-    public async Task<IActionResult> Announcements(CancellationToken ct) =>
-        Ok(await support.AnnouncementsAsync(User.IsInRole(nameof(UserRole.Administrator)) ? UserRole.Administrator : UserRole.Rider, RiderId, ct));
+    public async Task<IActionResult> Announcements([FromQuery] SearchPage page, CancellationToken ct) =>
+        Ok(await support.AnnouncementsAsync(User.IsInRole(nameof(UserRole.Administrator)) ? UserRole.Administrator : UserRole.Rider, RiderId, page, ct));
+
+    [HttpGet("announcements/{id:int}/image")]
+    [ResponseCache(NoStore = true)]
+    public async Task<IActionResult> AnnouncementImage(int id, CancellationToken ct) => File(
+        await support.AnnouncementImageAsync(id,
+            User.IsInRole(nameof(UserRole.Administrator)) ? UserRole.Administrator : UserRole.Rider, RiderId, ct),
+        "image/jpeg");
 }

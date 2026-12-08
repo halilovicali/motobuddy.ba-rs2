@@ -24,16 +24,30 @@ public sealed class RecommendationWorker(
     private async Task ProcessAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<MotobuddyDbContext>();
+        var job = scope.ServiceProvider.GetRequiredService<RecommendationJob>();
+        if (await job.FindQueuedAsync(ct) is int id)
+            await job.RunAsync(id, ct);
+    }
+}
+
+public sealed class RecommendationJob(
+    MotobuddyDbContext db, TimeProvider clock, ILogger<RecommendationJob> logger)
+{
+    public async Task<int?> FindQueuedAsync(CancellationToken ct)
+    {
         var now = clock.GetUtcNow().UtcDateTime;
         var expired = now.AddMinutes(-30);
         await db.RecommendationVersions.Where(x => x.Status == "Running" && x.StartedAt < expired)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "Failed")
                 .SetProperty(x => x.Failure, "Training did not finish within its allotted time.")
                 .SetProperty(x => x.FinishedAt, now), ct);
-        var id = await db.RecommendationVersions.Where(x => x.Status == "Queued").OrderBy(x => x.Id)
+        return await db.RecommendationVersions.Where(x => x.Status == "Queued").OrderBy(x => x.Id)
             .Select(x => (int?)x.Id).FirstOrDefaultAsync(ct);
-        if (id == null) return;
+    }
+
+    public async Task RunAsync(int id, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
         if (await db.RecommendationVersions.Where(x => x.Id == id && x.Status == "Queued")
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "Running").SetProperty(x => x.StartedAt, now), ct) == 0)
             return;
@@ -54,7 +68,7 @@ public sealed class RecommendationWorker(
         {
             logger.LogError(ex, "Training recommendation version {VersionId} failed.", id);
             result.Status = "Failed";
-            result.Failure = "The training engine failed. See the API log for details.";
+            result.Failure = "The training engine failed. See the recommendation worker log for details.";
         }
 
         var finished = clock.GetUtcNow().UtcDateTime;

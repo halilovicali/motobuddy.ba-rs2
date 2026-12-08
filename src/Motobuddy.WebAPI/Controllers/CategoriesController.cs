@@ -11,10 +11,10 @@ namespace Motobuddy.WebAPI.Controllers;
 public sealed class CategoriesController(CategoryService categories) : RiderControllerBase
 {
     [HttpGet]
-    public Task<IReadOnlyList<CategoryResponse>> List(CancellationToken ct) => categories.ListAsync(false, ct);
+    public Task<PageResult<CategoryResponse>> List([FromQuery] SearchPage page, CancellationToken ct) => categories.ListAsync(false, page, ct);
 
     [Authorize(Roles = nameof(UserRole.Administrator)), HttpGet("admin")]
-    public Task<IReadOnlyList<CategoryResponse>> AdminList(CancellationToken ct) => categories.ListAsync(true, ct);
+    public Task<PageResult<CategoryResponse>> AdminList([FromQuery] SearchPage page, CancellationToken ct) => categories.ListAsync(true, page, ct);
 
     [Authorize(Roles = nameof(UserRole.Administrator)), HttpPost]
     public async Task<ActionResult<CategoryResponse>> Create(CategoryRequest request, CancellationToken ct) =>

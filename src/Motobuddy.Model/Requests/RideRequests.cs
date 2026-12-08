@@ -11,4 +11,4 @@ public record RideRequest(
     [Range(1, 100)] int Capacity,
     [EnumDataType(typeof(RideApproval))] RideApproval Approval);
 
-public record ParticipationDecisionRequest([property: System.Text.Json.Serialization.JsonRequired] bool Accept);
+public record ParticipationDecisionRequest([property: System.Text.Json.Serialization.JsonRequired] bool Accept, [StringLength(500)] string? Reason = null);

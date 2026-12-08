@@ -12,12 +12,14 @@ from pathlib import Path
 import secrets
 import socket
 import sqlite3
+import struct
 from subprocess import Popen
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+import zlib
 from urllib.parse import urlsplit, parse_qs
 
 
@@ -75,8 +77,11 @@ def check(base, database):
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        request = Request(base + path, None if body is None else json.dumps(body).encode(),
-                          headers, method=method)
+        if isinstance(body, tuple):
+            headers["Content-Type"], payload = body
+        else:
+            payload = None if body is None else json.dumps(body).encode()
+        request = Request(base + path, payload, headers, method=method)
         try:
             response = urlopen(request, timeout=15)
         except HTTPError as exc:
@@ -85,7 +90,9 @@ def check(base, database):
             payload = response.read()
             codes = expect if isinstance(expect, tuple) else (expect,)
             assert response.code in codes, (method, path, response.code, payload)
-            return response.code, (payload.decode() if response.headers.get_content_type() in ("text/csv", "application/gpx+xml")
+            content_type = response.headers.get_content_type()
+            return response.code, (payload if content_type in ("application/pdf", "image/jpeg")
+                                   else payload.decode() if content_type in ("text/csv", "application/gpx+xml")
                                    else json.loads(payload) if payload else None)
 
     def login(email):
@@ -106,6 +113,43 @@ def check(base, database):
     first, first_id = register("first")
     second, second_id = register("second")
     admin = login("admin@example.test")["accessToken"]
+
+    def png_chunk(kind, content):
+        return (struct.pack("!I", len(content)) + kind + content
+                + struct.pack("!I", zlib.crc32(kind + content)))
+
+    png = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack("!IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+           + png_chunk(b"IDAT", zlib.compress(b"\x00\xd4\x8b\x64")) + png_chunk(b"IEND", b""))
+
+    def photo_form(image, mime="image/png", **fields):
+        boundary = "motobuddy-smoke-image"
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+                 for key, value in fields.items()]
+        parts += [f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="image.png"\r\n'
+                  f'Content-Type: {mime}\r\n\r\n'.encode(), image, f"\r\n--{boundary}--\r\n".encode()]
+        return f"multipart/form-data; boundary={boundary}", b"".join(parts)
+
+    photo_edit = "/api/accounts/me/photo"
+    photo_view = f"/api/accounts/{first_id}/photo"
+    api("PUT", photo_edit, photo_form(png), expect=401)
+    api("PUT", photo_edit, photo_form(b"not an image"), first, 400)
+    api("PUT", photo_edit, photo_form(png, "image/jpeg"), first, 400)
+    api("PUT", photo_edit, photo_form(png), first, 204)
+    assert api("GET", "/api/accounts/me", token=first)[1]["hasPhoto"]
+    assert api("GET", photo_view, token=second)[1].startswith(b"\xff\xd8")
+    api("PUT", f"/api/community/riders/{first_id}/block", token=second, expect=204)
+    api("GET", photo_view, token=second, expect=404)
+    api("DELETE", f"/api/community/riders/{first_id}/block", token=second, expect=204)
+    api("DELETE", photo_edit, token=first, expect=204)
+    api("GET", photo_view, token=first, expect=404)
+
+    image_notice = photo_form(png, title="Image validation", body="Image visible after publication.",
+                              audience="Administrators", startsAt=(datetime.now(timezone.utc) + timedelta(hours=2)).isoformat())
+    image_endpoint = "/api/admin/announcements/with-image"
+    api("POST", image_endpoint, image_notice, first, 403)
+    image_id = api("POST", image_endpoint, image_notice, admin, 201)[1]["id"]
+    api("GET", f"/api/help/announcements/{image_id}/image", token=second, expect=404)
+    assert api("GET", f"/api/admin/announcements/{image_id}/image", token=admin)[1].startswith(b"\xff\xd8")
     recommendation_admin = "/api/admin/recommendations"
     recommendations = "/api/recommendations"
 
@@ -131,7 +175,9 @@ def check(base, database):
     extra = {"kind": "RidingStyle", "name": "Dual sport", "isActive": True}
     extra_id = api("POST", "/api/categories", extra, admin, 201)[1]["id"]
     api("POST", "/api/categories", {**extra, "name": "dual sport"}, admin, 409)
-    categories = api("GET", "/api/categories", token=organizer)[1]
+    categories = api("GET", "/api/categories?pageSize=100", token=organizer)[1]["items"]
+    region_ids = {row["name"]: row["id"] for row in categories if row["kind"] == "Region"}
+    topic_ids = {row["name"]: row["id"] for row in categories if row["kind"] == "SupportTopic"}
     ids = {row["kind"]: row["id"] for row in categories if row["id"] in (1, 3, 5)}
     points = [{"latitude": 43.856, "longitude": 18.411}, {"latitude": 43.825, "longitude": 18.164}]
     api("POST", "/api/routes/plan", {"waypoints": [points[0]]}, organizer, 400)
@@ -141,7 +187,7 @@ def check(base, database):
     planned = api("POST", "/api/routes/plan", {"waypoints": points}, organizer)[1]
     assert planned["distanceMeters"] == 24500 and len(planned["geometry"]) == 3
     route = {
-        "name": "Sarajevo to Kiseljak", "region": "Sarajevo", "visibility": "Public",
+        "name": "Sarajevo to Kiseljak", "regionId": region_ids["Sarajevo"], "visibility": "Public",
         "waypoints": points, "styleId": ids["RidingStyle"], "surfaceId": ids["Surface"],
         "difficultyId": ids["Difficulty"],
     }
@@ -165,9 +211,13 @@ def check(base, database):
         "startsAt": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
         "meetingPlace": "Sarajevo station", "capacity": 1, "approval": "Manual",
     }
+    def on_day(offset):
+        return (datetime.fromisoformat(ride["startsAt"]) + timedelta(days=offset)).isoformat()
+
     api("POST", "/api/rides", ride, first, 404)
     api("POST", "/api/rides", {**ride, "startsAt": "2020-01-01T00:00:00Z"}, organizer, 400)
     private_ride = api("POST", "/api/rides", ride, organizer, 201)[1]["ride"]["id"]
+    api("POST", "/api/rides", ride, organizer, 409)
     assert api("GET", f"/api/rides/{private_ride}", token=first)[1]["ride"]["routeId"] is None
     api("GET", f"/api/rides/{private_ride}/path", token=first, expect=404)
     registration = f"/api/rides/{private_ride}/registration"
@@ -179,7 +229,16 @@ def check(base, database):
     api("GET", ride_chat, token=first, expect=404)
     api("POST", registration, token=second)
     api("PUT", f"/api/rides/{private_ride}/participants/{first_id}", {"accept": True}, organizer, 204)
-    api("PUT", f"/api/rides/{private_ride}/participants/{second_id}", {"accept": True}, organizer, 409)
+    second_decision = f"/api/rides/{private_ride}/participants/{second_id}"
+    api("PUT", second_decision, {"accept": True}, organizer, 409)
+    api("PUT", second_decision, {"accept": False}, organizer, 400)
+    reason = "The requested starting group is full."
+    api("PUT", second_decision, {"accept": False, "reason": reason}, organizer, 204)
+    history = api("GET", second_decision + "/history", token=organizer)[1]["items"]
+    assert [event["status"] for event in history] == ["Declined", "Pending"]
+    assert history[0]["actor"] == "organizer" and history[0]["reason"] == reason
+    api("GET", second_decision + "/history", token=first, expect=404)
+    assert reason in api("GET", "/api/notifications", token=second)[1]["items"][0]["text"]
     api("GET", f"/api/rides/{private_ride}/path", token=first)
     api("POST", ride_chat, {"text": "I have the route."}, first, 204)
     assert api("GET", ride_chat, token=organizer)[1]["items"][0]["senderId"] == first_id
@@ -189,7 +248,8 @@ def check(base, database):
     api("POST", ride_chat, {"text": "Withdrawn"}, first, 404)
     assert api("GET", ride_chat, token=organizer)[1]["total"] == 1
     api("GET", f"/api/rides/{private_ride}/path", token=first, expect=404)
-    api("PUT", f"/api/rides/{private_ride}/participants/{second_id}", {"accept": True}, organizer, 204)
+    api("POST", registration, token=second)
+    api("PUT", second_decision, {"accept": True}, organizer, 204)
     api("PUT", f"/api/rides/{private_ride}", {**ride, "meetingPlace": "Sarajevo centre"}, organizer, 204)
     api("POST", f"/api/rides/{private_ride}/cancel", token=organizer, expect=204)
     notifications = api("GET", "/api/notifications", token=second)[1]["items"]
@@ -207,6 +267,10 @@ def check(base, database):
             return api("POST", f"/api/rides/{open_ride}/registration", token=token, expect=(200, 409))[0]
         assert sorted(pool.map(join, (organizer, second))) == [200, 409]
     assert api("GET", f"/api/rides/{open_ride}", token=first)[1]["ride"]["acceptedCount"] == 1
+    overlapping_ride = api("POST", "/api/rides", {**ride, "routeId": public_id, "approval": "Open",
+        "title": "Same time, different organizer"}, admin, 201)[1]["ride"]["id"]
+    api("POST", f"/api/rides/{overlapping_ride}/registration", token=first, expect=409)
+    api("POST", f"/api/rides/{overlapping_ride}/cancel", token=admin, expect=204)
 
     community = "/api/community"
     peer = f"{community}/riders/{organizer_id}"
@@ -246,7 +310,7 @@ def check(base, database):
     assert api("GET", f"{direct}/{organizer_id}", token=first)[1]["total"] == 0
 
     api("PUT", f"{peer}/block", token=second, expect=204)
-    assert api("GET", f"{community}/blocked", token=second)[1][0]["id"] == organizer_id
+    assert api("GET", f"{community}/blocked", token=second)[1]["items"][0]["id"] == organizer_id
     assert api("GET", f"{community}/conversations", token=organizer)[1]["total"] == 0
     assert api("GET", f"{community}/feed", token=second)[1]["newRoutes"] == []
     api("GET", f"/api/routes/{public_id}", token=second, expect=404)
@@ -260,7 +324,7 @@ def check(base, database):
 
     first_route = api("POST", "/api/routes", route, first, 201)[1]["route"]["id"]
     shared_ride = api("POST", "/api/rides",
-                      {**ride, "routeId": first_route, "capacity": 2, "approval": "Open"},
+                      {**ride, "startsAt": on_day(1), "routeId": first_route, "capacity": 2, "approval": "Open"},
                       first, 201)[1]["ride"]["id"]
     shared_registration = f"/api/rides/{shared_ride}/registration"
     shared_chat = f"{community}/conversations/ride/{shared_ride}"
@@ -328,7 +392,7 @@ def check(base, database):
     assert api("GET", f"/api/admin/history/report/{duplicate}", token=admin)[1]["items"][0]["action"] == "Merge"
     api("POST", "/api/help/reports", report_body, second, 204)
 
-    ticket = api("POST", "/api/help/tickets", {"title": "Map issue", "description": "Map will not load", "category": "Technical issue"}, first, 201)[1]
+    ticket = api("POST", "/api/help/tickets", {"title": "Map issue", "description": "Map will not load", "categoryId": topic_ids["Technical issue"]}, first, 201)[1]
     rider_ticket = f"/api/help/tickets/{ticket['id']}"
     admin_ticket = f"/api/admin/support/{ticket['id']}"
     api("GET", rider_ticket, token=second, expect=404)
@@ -340,7 +404,7 @@ def check(base, database):
     assert [reply["text"] for reply in rider_replies] == ["The map is available again."]
     assert api("GET", "/api/help/notices", token=first)[1]["items"][0]["ticketId"] == ticket["id"]
     explained = api("POST", "/api/help/tickets",
-                    {"title": "Duplicate request", "description": "Already investigated", "category": "Account"},
+                    {"title": "Duplicate request", "description": "Already investigated", "categoryId": topic_ids["Account"]},
                     first, 201)[1]["id"]
     api("PUT", f"/api/admin/support/{explained}", {**resolve, "resolution": "Existing issue tracked separately"}, admin, 204)
     api("PUT", f"/api/admin/support/{explained}", {**resolve, "priority": "Normal"}, admin, 204)
@@ -351,15 +415,15 @@ def check(base, database):
                     "startsAt": (now - timedelta(hours=1)).isoformat(),
                     "expiresAt": (now + timedelta(hours=1)).isoformat()}
     api("POST", "/api/admin/announcements/preview", announcement, admin)
-    assert api("GET", "/api/help/announcements", token=first)[1] == []
+    assert api("GET", "/api/help/announcements", token=first)[1]["items"] == []
     api("POST", "/api/admin/announcements", announcement, admin, 201)
     api("POST", "/api/admin/announcements", {**announcement, "title": "Scheduled",
         "startsAt": (now + timedelta(hours=1)).isoformat(), "expiresAt": None}, admin, 201)
-    assert [notice["title"] for notice in api("GET", "/api/help/announcements", token=first)[1]] == ["Maintenance"]
-    assert api("GET", "/api/help/announcements", token=admin)[1] == []
-    assert len(api("GET", "/api/admin/announcements", token=admin)[1]) == 2
+    assert [notice["title"] for notice in api("GET", "/api/help/announcements", token=first)[1]["items"]] == ["Maintenance"]
+    assert api("GET", "/api/help/announcements", token=admin)[1]["items"] == []
+    assert len(api("GET", "/api/admin/announcements", token=admin)[1]["items"]) == 3
     api("PUT", "/api/admin/settings/contact", {"value": "support@example.test"}, admin, 204)
-    assert api("GET", "/api/admin/settings", token=admin)[1][0]["value"] == "support@example.test"
+    assert api("GET", "/api/admin/settings", token=admin)[1]["items"][0]["value"] == "support@example.test"
     assert api("GET", "/api/admin/analytics", token=admin)[1]["userGrowth"]
     csv = api("GET", "/api/admin/analytics/export", token=admin)[1]
     assert "Registered users" in csv and "User growth" in csv and "Staff only" not in csv
@@ -374,7 +438,7 @@ def check(base, database):
              "savedSearches": True, "announcements": True}
     assert api("GET", "/api/rider-tools/preferences", token=second)[1]["messages"] is True
     api("PUT", "/api/rider-tools/preferences", {**prefs, "messages": False, "announcements": False}, second)
-    assert api("GET", "/api/help/announcements", token=second)[1] == []
+    assert api("GET", "/api/help/announcements", token=second)[1]["items"] == []
     api("POST", f"/api/community/conversations/direct/{second_id}", {"text": "Muted notification"}, organizer, 204)
     api("PUT", "/api/rider-tools/preferences", prefs, second)
     muted_notices = api("GET", "/api/rider-tools/notices", token=second)[1]["total"]
@@ -397,7 +461,7 @@ def check(base, database):
 
     search_id = api("POST", "/api/rider-tools/searches",
                     {"kind": "route", "label": "Forest routes", "name": "forest", "styleId": 1}, second, 201)[1]["id"]
-    assert api("GET", "/api/rider-tools/searches", token=first)[1] == []
+    assert api("GET", "/api/rider-tools/searches", token=first)[1]["items"] == []
     imported = api("POST", "/api/routes/gpx/import", {"gpx": gpx, "route": {
         **route, "name": preview["name"], "visibility": "Private",
         "waypoints": preview["path"]["waypoints"],
@@ -419,11 +483,11 @@ def check(base, database):
     assert clone["sourceRouteId"] == imported_id and clone["route"]["visibility"] == "Private"
     api("GET", f"/api/routes/{clone['route']['id']}", token=first, expect=404)
     api("DELETE", f"/api/rider-tools/searches/{search_id}", token=first, expect=204)
-    assert len(api("GET", "/api/rider-tools/searches", token=second)[1]) == 1
+    assert len(api("GET", "/api/rider-tools/searches", token=second)[1]["items"]) == 1
 
     api("POST", "/api/rider-tools/searches", {"kind": "ride", "label": "Relaxed rides",
         "name": "forest", "pace": "Relaxed", "hasSpace": True}, second, 201)
-    new_ride = api("POST", "/api/rides", {**ride, "routeId": imported_id, "title": "Forest ride", "capacity": 2,
+    new_ride = api("POST", "/api/rides", {**ride, "startsAt": on_day(2), "routeId": imported_id, "title": "Forest ride", "capacity": 2,
         "approval": "Open"}, organizer, 201)[1]["ride"]["id"]
     ride_url = f"/api/rides/{new_ride}"
     assert api("GET", "/api/rides?name=Forest&pace=Relaxed&hasSpace=true", token=second)[1]["total"] == 1
@@ -433,11 +497,11 @@ def check(base, database):
     alert_path = f"/api/rider-tools/routes/{imported_id}/alerts"
     api("POST", alert_path, {"kind": "Closure", "text": "Road closed at the junction.",
         "expiresAt": (now + timedelta(days=1)).isoformat()}, second, 204)
-    alert_id = api("GET", alert_path, token=first)[1][0]["id"]
+    alert_id = api("GET", alert_path, token=first)[1]["items"][0]["id"]
     api("POST", "/api/help/reports", {"target": "roadAlert", "targetId": alert_id, "reason": "Already reopened"}, first, 204)
     with sqlite3.connect(database) as db:
         db.execute("UPDATE RoadAlerts SET ExpiresAt = '2000-01-01 00:00:00' WHERE Id = ?", (alert_id,))
-    assert api("GET", alert_path, token=first)[1] == []
+    assert api("GET", alert_path, token=first)[1]["items"] == []
 
     api("POST", ride_url + "/registration", token=second)
     api("POST", ride_url + "/registration", token=first)
@@ -457,7 +521,7 @@ def check(base, database):
 
 
     def training_route(name, region="Sarajevo", visibility="Public"):
-        return api("POST", "/api/routes", {**route, "name": name, "region": region,
+        return api("POST", "/api/routes", {**route, "name": name, "regionId": region_ids[region],
                    "visibility": visibility}, organizer, 201)[1]["route"]["id"]
 
     a = training_route("Matrix route A")
@@ -471,15 +535,15 @@ def check(base, database):
             api("PUT", f"/api/routes/{route_id}/rating", {"stars": stars}, rider_token, 204)
     api("PUT", f"/api/routes/{b}/favorite", token=first, expect=204)
     api("PUT", f"/api/community/content/route/{c}/reaction", token=second, expect=204)
-    eligible_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Eligible matrix ride",
+    eligible_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Eligible matrix ride", "startsAt": on_day(3),
         "capacity": 4, "approval": "Open"}, organizer, 201)[1]["ride"]["id"]
-    full_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Full matrix ride",
+    full_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Full matrix ride", "startsAt": on_day(4),
         "capacity": 1, "approval": "Open"}, organizer, 201)[1]["ride"]["id"]
     api("POST", f"/api/rides/{full_ride}/registration", token=second)
-    cancelled_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Cancelled matrix ride"},
+    cancelled_ride = api("POST", "/api/rides", {**ride, "routeId": c, "title": "Cancelled matrix ride", "startsAt": on_day(5)},
                          organizer, 201)[1]["ride"]["id"]
     api("POST", f"/api/rides/{cancelled_ride}/cancel", token=organizer, expect=204)
-    private_model_ride = api("POST", "/api/rides", {**ride, "routeId": private_model_route, "title": "Private matrix ride"},
+    private_model_ride = api("POST", "/api/rides", {**ride, "routeId": private_model_route, "title": "Private matrix ride", "startsAt": on_day(6)},
                              organizer, 201)[1]["ride"]["id"]
     fallback = api("GET", recommendations, token=first)[1]
     assert fallback["modelVersion"] is None
@@ -526,6 +590,26 @@ def check(base, database):
     api("PUT", activate, token=admin, expect=204)
     assert api("GET", recommendation_admin, token=admin)[1]["activeVersion"] == model["id"]
 
+    report_path = "/api/admin/analytics/pdf/"
+    api("GET", report_path + "membership", token=first, expect=403)
+    reports = [api("GET", report_path + name, token=admin)[1]
+               for name in ("routes-and-rides", "membership")]
+    assert all(report.startswith(b"%PDF-") for report in reports)
+    assert reports[0] != reports[1]
+
+    competing_session = login("first@example.test")["accessToken"]
+    api("POST", "/api/accounts/logout", token=first, expect=204)
+    api("GET", "/api/accounts/me", token=first, expect=401)
+    api("GET", "/api/accounts/me", token=competing_session)
+    change = {"currentPassword": password, "newPassword": "new-smoke-password",
+              "confirmPassword": "new-smoke-password"}
+    api("PUT", "/api/accounts/me/password", {**change, "currentPassword": "incorrect"},
+        competing_session, 400)
+    api("PUT", "/api/accounts/me/password", change, competing_session, 204)
+    api("GET", "/api/accounts/me", token=competing_session, expect=401)
+    api("POST", "/api/accounts/login", {"email": "first@example.test", "password": password}, expect=401)
+    api("POST", "/api/accounts/login", {"email": "first@example.test", "password": change["newPassword"]})
+
 
 def main():
     fixture = ThreadingHTTPServer(("127.0.0.1", 0), RoutingFixture)
@@ -546,6 +630,7 @@ def main():
             "Administrator__Password": "motobuddy-smoke-password",
             "Routing__BaseUrl": f"http://127.0.0.1:{fixture.server_port}/",
             "Weather__BaseUrl": f"http://127.0.0.1:{fixture.server_port}/",
+            "Cors__AllowedOrigins": "http://localhost:5173",
         }
         with (Path(temp) / "api.log").open("w+") as log, Popen(
             ["dotnet", str(API_DLL)], cwd=API_DIR, env=env, stdout=log, stderr=log

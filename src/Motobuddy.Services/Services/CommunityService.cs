@@ -27,10 +27,11 @@ public sealed class CommunityService(MotobuddyDbContext db, RiderToolsService to
         await ProjectRiders(VisiblePeers(riderId).Where(x => x.Id == peerId), riderId).SingleOrDefaultAsync(ct)
             ?? throw ServiceException.Missing("Rider not available.");
 
-    public async Task<IReadOnlyList<BlockedRider>> BlockedAsync(int riderId, CancellationToken ct) =>
-        await db.Blocks.AsNoTracking().Where(x => x.BlockerId == riderId)
+    public Task<PageResult<BlockedRider>> BlockedAsync(int riderId, SearchPage page, CancellationToken ct) =>
+        db.Blocks.AsNoTracking().Where(x => x.BlockerId == riderId
+            && (page.Search == null || x.Blocked.DisplayName.Contains(page.Search)))
             .OrderBy(x => x.Blocked.DisplayName).ThenBy(x => x.BlockedId)
-            .Select(x => new BlockedRider(x.BlockedId, x.Blocked.DisplayName)).ToListAsync(ct);
+            .Select(x => new BlockedRider(x.BlockedId, x.Blocked.DisplayName)).ToPageAsync(page, ct);
 
     public Task FollowAsync(int riderId, int peerId, bool follow, CancellationToken ct) =>
         WriteAsync(async () =>
@@ -220,7 +221,7 @@ public sealed class CommunityService(MotobuddyDbContext db, RiderToolsService to
 
     private IQueryable<CommunityRider> ProjectRiders(IQueryable<Rider> riders, int riderId) =>
         riders.Select(x => new CommunityRider(x.Id, x.DisplayName, x.MotorcycleType, x.Interests,
-            db.Follows.Any(f => f.FollowerId == riderId && f.FollowedId == x.Id)));
+            db.Follows.Any(f => f.FollowerId == riderId && f.FollowedId == x.Id), db.RiderPhotos.Any(photo => photo.RiderId == x.Id)));
 
     private async Task RequirePeerAsync(int riderId, int peerId, CancellationToken ct)
     {

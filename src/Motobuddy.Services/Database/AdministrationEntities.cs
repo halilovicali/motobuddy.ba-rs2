@@ -15,6 +15,7 @@ public sealed class ContentReport
 {
     public int Id { get; set; }
     public int ReporterId { get; set; }
+    public Rider Reporter { get; set; } = null!;
     public string Target { get; set; } = "";
     public int TargetId { get; set; }
     public string Reason { get; set; } = "";
@@ -28,10 +29,12 @@ public sealed class SupportTicket
 {
     public int Id { get; set; }
     public int RiderId { get; set; }
+    public Rider Rider { get; set; } = null!;
     public int? AdministratorId { get; set; }
     public string Title { get; set; } = "";
     public string Description { get; set; } = "";
-    public string Category { get; set; } = "";
+    public int CategoryId { get; set; }
+    public Category Category { get; set; } = null!;
     public string Priority { get; set; } = "Normal";
     public string Status { get; set; } = "Open";
     public DateTime CreatedAt { get; set; }

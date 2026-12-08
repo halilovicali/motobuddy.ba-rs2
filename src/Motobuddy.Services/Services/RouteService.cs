@@ -22,10 +22,11 @@ public sealed class RouteService(
             var name = filter.Name.Trim().ToUpperInvariant();
             routes = routes.Where(x => x.Name.ToUpper().Contains(name));
         }
+        if (filter.RegionId is int regionId) routes = routes.Where(x => x.RegionId == regionId);
         if (!string.IsNullOrWhiteSpace(filter.Region))
         {
             var region = filter.Region.Trim().ToUpperInvariant();
-            routes = routes.Where(x => x.Region.ToUpper().Contains(region));
+            routes = routes.Where(x => x.RegionCategory.Name.ToUpper().Contains(region));
         }
         if (filter.StyleId is int style) routes = routes.Where(x => x.StyleId == style);
         if (filter.SurfaceId is int surface) routes = routes.Where(x => x.SurfaceId == surface);
@@ -82,7 +83,7 @@ public sealed class RouteService(
         var source = await RequireVisibleAsync(id, riderId, ct);
         if (source.Visibility != RouteVisibility.Public) throw ServiceException.Missing("Public route not found.");
         var clone = new MotorcycleRoute { AuthorId = riderId, SourceRouteId = id, Name = source.Name,
-            Region = source.Region, Description = source.Description, Visibility = RouteVisibility.Private,
+            RegionId = source.RegionId, Description = source.Description, Visibility = RouteVisibility.Private,
             StyleId = source.StyleId, SurfaceId = source.SurfaceId, DifficultyId = source.DifficultyId,
             PathJson = source.PathJson, DurationSeconds = source.DurationSeconds,
             DistanceMeters = source.DistanceMeters, CreatedAt = clock.GetUtcNow().UtcDateTime };
@@ -115,13 +116,13 @@ public sealed class RouteService(
         var path = importedPath ?? (currentPath is not null && currentPath.Waypoints.SequenceEqual(request.Waypoints)
             ? currentPath
             : await routing.PlanAsync(request.Waypoints, ct));
-        await categories.ValidateRouteCategoriesAsync(request, route, ct);
+        var regionName = await categories.ValidateRouteCategoriesAsync(request, route, ct);
 
         if (route is null)
         {
             route = new MotorcycleRoute
             {
-                AuthorId = riderId, Name = request.Name, Region = request.Region,
+                AuthorId = riderId, Name = request.Name, RegionId = request.RegionId,
                 PathJson = "", CreatedAt = clock.GetUtcNow().UtcDateTime
             };
             db.Routes.Add(route);
@@ -129,7 +130,7 @@ public sealed class RouteService(
 
         var publish = route.Visibility != RouteVisibility.Public && request.Visibility == RouteVisibility.Public;
         route.Name = request.Name.Trim();
-        route.Region = request.Region.Trim();
+        route.RegionId = request.RegionId;
         route.Description = request.Description?.Trim();
         route.StyleId = request.StyleId;
         route.SurfaceId = request.SurfaceId;
@@ -142,7 +143,7 @@ public sealed class RouteService(
         if (publish)
         {
             route.PublishedAt = clock.GetUtcNow().UtcDateTime;
-            await tools.RoutePublishedAsync(route, ct);
+            await tools.RoutePublishedAsync(route, regionName, ct);
         }
         await db.SaveChangesAsync(ct);
         return route.Id;
@@ -232,7 +233,8 @@ public sealed class RouteService(
     {
         var blocked = db.BlockedPeers(riderId);
         return x => new RouteSummary(
-            x.Id, x.Name, x.Region, x.AuthorId, x.Author.DisplayName, x.Visibility,
+            x.Id, x.Name, x.RegionCategory.Name,
+            new CategoryResponse(x.RegionId, x.RegionCategory.Kind, x.RegionCategory.Name, x.RegionCategory.IsActive), x.AuthorId, x.Author.DisplayName, x.Visibility,
             new CategoryResponse(x.StyleId, x.Style.Kind, x.Style.Name, x.Style.IsActive),
             new CategoryResponse(x.SurfaceId, x.Surface.Kind, x.Surface.Name, x.Surface.IsActive),
             new CategoryResponse(x.DifficultyId, x.Difficulty.Kind, x.Difficulty.Name, x.Difficulty.IsActive),

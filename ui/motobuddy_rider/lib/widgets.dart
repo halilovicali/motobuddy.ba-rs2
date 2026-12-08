@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
@@ -57,11 +60,13 @@ class Entries extends StatefulWidget {
     required this.load,
     required this.tile,
     required this.empty,
+    this.pollEvery,
   });
 
   final Future<List<Json>> Function() load;
   final Widget Function(BuildContext, Json, VoidCallback) tile;
   final String empty;
+  final Duration? pollEvery;
 
   @override
   State<Entries> createState() => _EntriesState();
@@ -69,6 +74,38 @@ class Entries extends StatefulWidget {
 
 class _EntriesState extends State<Entries> {
   late Future<List<Json>> items = widget.load();
+  Timer? _poller;
+  bool _polling = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.pollEvery case final period?) {
+      _poller = Timer.periodic(period, (_) => _poll());
+    }
+  }
+
+  Future<void> _poll() async {
+    if (_polling || ModalRoute.of(context)?.isCurrent == false) return;
+    _polling = true;
+    final current = items;
+    try {
+      final rows = await widget.load();
+      if (mounted && identical(items, current)) {
+        setState(() => items = SynchronousFuture(rows));
+      }
+    } catch (_) {
+      // Keep the existing list if a background refresh fails.
+    } finally {
+      _polling = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _poller?.cancel();
+    super.dispose();
+  }
 
   void reload() => setState(() => items = widget.load());
 
@@ -123,6 +160,7 @@ class FormFieldText extends StatelessWidget {
     this.secret = false,
     this.numeric = false,
     this.limit,
+    this.validator,
   });
   final TextEditingController controller;
   final String label;
@@ -130,6 +168,7 @@ class FormFieldText extends StatelessWidget {
   final bool secret;
   final bool numeric;
   final int? limit;
+  final FormFieldValidator<String>? validator;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -146,7 +185,43 @@ class FormFieldText extends StatelessWidget {
           : TextInputType.text,
       validator: (value) => required && (value == null || value.trim().isEmpty)
           ? 'Required'
-          : null,
+          : validator?.call(value),
     ),
   );
+}
+
+class RegionPicker extends StatelessWidget {
+  const RegionPicker(
+    this.categories,
+    this.selected,
+    this.onChanged, {
+    super.key,
+  });
+  final List<Json> categories;
+  final String? selected;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final names = {
+      if (selected case final value?) value,
+      for (final category in categories.where(
+        (item) => item['kind'] == 'Region',
+      ))
+        category['name'] as String,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<String>(
+        initialValue: selected,
+        decoration: const InputDecoration(labelText: 'Region'),
+        items: [
+          const DropdownMenuItem(child: Text('Any region')),
+          for (final name in names)
+            DropdownMenuItem(value: name, child: Text(name)),
+        ],
+        onChanged: onChanged,
+      ),
+    );
+  }
 }

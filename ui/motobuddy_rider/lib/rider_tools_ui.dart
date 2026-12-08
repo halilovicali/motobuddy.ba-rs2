@@ -111,8 +111,7 @@ class SavedSearchesScreen extends StatelessWidget {
     appBar: AppBar(title: const Text('Saved searches')),
     body: Entries(
       empty: 'Save a search from Routes or Rides.',
-      load: () async =>
-          (await api.request('rider-tools/searches') as List).cast<Json>(),
+      load: () async => await api.page('rider-tools/searches'),
       tile: (context, search, refresh) => ListTile(
         title: Text(search['label'] as String),
         subtitle: Text(search['kind'] == 'route' ? 'Routes' : 'Rides'),
@@ -136,6 +135,24 @@ class SavedSearchesScreen extends StatelessWidget {
           icon: const Icon(Icons.delete_outline),
           tooltip: 'Delete saved search',
           onPressed: () => perform(context, () async {
+            final confirm = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('Delete this saved search?'),
+                content: Text(search['label'] as String),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Delete'),
+                  ),
+                ],
+              ),
+            );
+            if (confirm != true || !context.mounted) return;
             await api.request(
               "rider-tools/searches/${search['id']}",
               method: 'DELETE',
@@ -247,8 +264,7 @@ class _RoadAlertsScreenState extends State<RoadAlertsScreen> {
           child: Entries(
             key: ValueKey(revision),
             empty: 'No active road alerts',
-            load: () async =>
-                (await widget.api.request(path) as List).cast<Json>(),
+            load: () async => await widget.api.page(path),
             tile: (context, alert, _) => ListTile(
               title: Text(
                 "${roadAlertKinds[alert['kind']] ?? alert['kind']} · ${alert['riderName']}",
@@ -373,8 +389,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   late Future<List<Json>> data = load();
   bool busy = false;
   Future<List<Json>> load() async =>
-      (await widget.api.request('rides/${widget.rideId}/attendance') as List)
-          .cast<Json>();
+      await widget.api.page('rides/${widget.rideId}/attendance');
 
   Future<void> complete() async {
     final confirm = await showDialog<bool>(

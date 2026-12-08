@@ -9,7 +9,8 @@ public sealed class SqlServerDesignTimeFactory : IDesignTimeDbContextFactory<Mot
     public MotobuddyDbContext CreateDbContext(string[] args)
     {
         var connection = Environment.GetEnvironmentVariable("ConnectionStrings__Motobuddy")
-            ?? "Server=localhost;Database=IB220319;Integrated Security=True";
+            ?? Environment.GetEnvironmentVariable("MOTOBUDDY_SQL_CONNECTION_STRING")
+            ?? throw new InvalidOperationException("Set the SQL Server connection string for EF design-time commands.");
         var options = new DbContextOptionsBuilder<MotobuddyDbContext>()
             .UseSqlServer(connection)
             .Options;

@@ -11,7 +11,7 @@ public record RoutePlanRequest(
 
 public record RouteRequest(
     [Required, StringLength(100)] string Name,
-    [Required, StringLength(80)] string Region,
+    [Range(1, int.MaxValue)] int RegionId,
     [StringLength(2000)] string? Description,
     [Range(1, int.MaxValue)] int StyleId,
     [Range(1, int.MaxValue)] int SurfaceId,
@@ -25,10 +25,16 @@ public class PageQuery
     [Range(1, 100)] public int PageSize { get; set; } = 20;
 }
 
+public sealed class SearchPage : PageQuery
+{
+    [StringLength(100)] public string? Search { get; set; }
+}
+
 public sealed class RouteSearch : PageQuery
 {
     [StringLength(100)] public string? Name { get; set; }
     [StringLength(80)] public string? Region { get; set; }
+    [Range(1, int.MaxValue)] public int? RegionId { get; set; }
     [Range(1, int.MaxValue)] public int? StyleId { get; set; }
     [Range(1, int.MaxValue)] public int? SurfaceId { get; set; }
     [Range(1, int.MaxValue)] public int? DifficultyId { get; set; }

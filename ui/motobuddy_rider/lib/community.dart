@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'photos.dart';
 import 'help.dart';
 import 'messages.dart';
 import 'recommendations.dart';
@@ -184,7 +185,15 @@ class _RiderDirectoryState extends State<RiderDirectory> {
               ).toString(),
             ),
             tile: (context, rider, refresh) => ListTile(
-              leading: const Icon(Icons.person_outline),
+              leading: ApiPhoto(
+                widget.api,
+                rider['hasPhoto'] == true
+                    ? "accounts/${rider['id']}/photo"
+                    : null,
+                width: 40,
+                height: 40,
+                circle: true,
+              ),
               title: Text(rider['displayName'] as String),
               subtitle: rider['isFollowing'] == true
                   ? const Text('Following')
@@ -273,6 +282,19 @@ class _RiderScreenState extends State<RiderScreen> {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ApiPhoto(
+              widget.api,
+              value['hasPhoto'] == true
+                  ? "accounts/${widget.peerId}/photo"
+                  : null,
+              width: 64,
+              height: 64,
+              circle: true,
+            ),
+          ),
+          const SizedBox(height: 12),
           Text(name, style: Theme.of(context).textTheme.headlineSmall),
           for (final (key, label) in [
             ('motorcycleType', 'Motorcycle'),
@@ -341,8 +363,7 @@ class BlockedRidersScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Blocked riders')),
     body: Entries(
-      load: () async =>
-          (await api.request('community/blocked') as List).cast<Json>(),
+      load: () async => await api.page('community/blocked'),
       empty: 'You have not blocked any riders',
       tile: (context, rider, refresh) => ListTile(
         title: Text(rider['displayName'] as String),

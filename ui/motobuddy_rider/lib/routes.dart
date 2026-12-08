@@ -24,8 +24,7 @@ const categoryLabels = {
   'difficultyId': 'Difficulty',
 };
 
-Future<List<Json>> categories(Api api) async =>
-    (await api.request('categories') as List).cast<Json>();
+Future<List<Json>> categories(Api api) async => await api.page('categories');
 
 class RoutesView extends StatefulWidget {
   const RoutesView(this.api, this.riderId, {super.key});
@@ -166,7 +165,8 @@ class RouteEntries extends StatelessWidget {
 
 List<DropdownMenuItem<int>> categoryItems(List<Json> all, String key) => [
   for (final category in all.where(
-    (category) => category['kind'] == categoryKinds[key],
+    (category) =>
+        category['kind'] == (key == 'regionId' ? 'Region' : categoryKinds[key]),
   ))
     DropdownMenuItem(
       value: category['id'] as int,
@@ -185,7 +185,6 @@ class RouteFilters extends StatefulWidget {
 class _RouteFiltersState extends State<RouteFilters> {
   static const labels = {
     'name': 'Name',
-    'region': 'Region',
     'minKm': 'Minimum km',
     'maxKm': 'Maximum km',
     'minRating': 'Minimum rating',
@@ -216,8 +215,19 @@ class _RouteFiltersState extends State<RouteFilters> {
               fields[item.key]!,
               item.value,
               required: false,
-              numeric: item.key != 'name' && item.key != 'region',
+              numeric: item.key != 'name',
             ),
+          RegionPicker(
+            widget.categories,
+            selected['region'],
+            (value) => setState(() {
+              if (value == null) {
+                selected.remove('region');
+              } else {
+                selected['region'] = value;
+              }
+            }),
+          ),
           for (final key in categoryKinds.keys)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -285,7 +295,6 @@ class _RoutePlannerState extends State<RoutePlanner> {
   late final name = TextEditingController(
     text: (route?['name'] ?? widget.imported?['name']) as String?,
   );
-  late final region = TextEditingController(text: route?['region'] as String?);
   late final description = TextEditingController(
     text: widget.existing?['description'] as String?,
   );
@@ -295,6 +304,7 @@ class _RoutePlannerState extends State<RoutePlanner> {
       ? <LatLng>[]
       : coordinates(path!['waypoints']);
   late final selected = <String, int>{
+    if (route != null) 'regionId': route!['regionCategory']['id'] as int,
     if (route != null)
       for (final key in categoryKinds.keys)
         key: route![key.replaceFirst('Id', '')]['id'] as int,
@@ -306,7 +316,7 @@ class _RoutePlannerState extends State<RoutePlanner> {
 
   @override
   void dispose() {
-    for (final field in [name, region, description]) {
+    for (final field in [name, description]) {
       field.dispose();
     }
     super.dispose();
@@ -336,7 +346,6 @@ class _RoutePlannerState extends State<RoutePlanner> {
       }
       final fields = <String, dynamic>{
         'name': name.text.trim(),
-        'region': region.text.trim(),
         'description': description.text.trim(),
         'visibility': visibility,
         'waypoints': waypoints,
@@ -361,7 +370,11 @@ class _RoutePlannerState extends State<RoutePlanner> {
   }
 
   List<Json> withPreviousCategory(List<Json> list, String key) {
-    final previous = route?[key.replaceFirst('Id', '')] as Json?;
+    final previous =
+        route?[key == 'regionId'
+                ? 'regionCategory'
+                : key.replaceFirst('Id', '')]
+            as Json?;
     return previous != null &&
             !list.any((value) => value['id'] == previous['id'])
         ? [...list, previous]
@@ -381,94 +394,117 @@ class _RoutePlannerState extends State<RoutePlanner> {
     ),
     body: LoadView(
       all,
-      (list) => Form(
-        key: form,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              widget.gpx == null
-                  ? 'Tap the map to add your start, destination, and any waypoints.'
-                  : 'Review the GPX path, add the route details, and choose who can see it.',
-            ),
-            const SizedBox(height: 12),
-            RouteMap(
-              key: ValueKey(preview),
-              waypoints: points,
-              geometry: path == null ? [] : coordinates(path!['geometry']),
-              onTap: widget.gpx != null || busy || points.length >= 25
-                  ? null
-                  : (point) => setState(() {
-                      points.add(point);
-                      path = null;
-                    }),
-            ),
-            if (widget.gpx == null)
-              Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+      (list) =>
+          ['regionId', ...categoryKinds.keys].any(
+            (key) =>
+                categoryItems(withPreviousCategory(list, key), key).isEmpty,
+          )
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Ask an administrator to add an active region, riding style, surface, and difficulty.',
+                ),
+              ),
+            )
+          : Form(
+              key: form,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
                 children: [
-                  Text('${points.length} / 25 points'),
-                  TextButton(
-                    onPressed: busy || points.isEmpty
+                  Text(
+                    widget.gpx == null
+                        ? 'Tap the map to add your start, destination, and any waypoints.'
+                        : 'Review the GPX path, add the route details, and choose who can see it.',
+                  ),
+                  const SizedBox(height: 12),
+                  RouteMap(
+                    key: ValueKey(preview),
+                    waypoints: points,
+                    geometry: path == null
+                        ? []
+                        : coordinates(path!['geometry']),
+                    onTap: widget.gpx != null || busy || points.length >= 25
                         ? null
-                        : () => setState(() {
-                            points.removeLast();
+                        : (point) => setState(() {
+                            points.add(point);
                             path = null;
                           }),
-                    child: const Text('Undo point'),
                   ),
-                  OutlinedButton(
-                    onPressed: busy || points.length < 2
+                  if (widget.gpx == null)
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('${points.length} / 25 points'),
+                        TextButton(
+                          onPressed: busy || points.isEmpty
+                              ? null
+                              : () => setState(() {
+                                  points.removeLast();
+                                  path = null;
+                                }),
+                          child: const Text('Undo point'),
+                        ),
+                        OutlinedButton(
+                          onPressed: busy || points.length < 2
+                              ? null
+                              : () => submit(save: false),
+                          child: const Text('Preview route'),
+                        ),
+                      ],
+                    ),
+                  if (path != null)
+                    Text(
+                      '${distance(path!)} · ${((path!['durationSeconds'] as num) / 60).round()} min',
+                    ),
+                  const SizedBox(height: 16),
+                  FormFieldText(name, 'Route name', limit: 100),
+                  FormFieldText(
+                    description,
+                    'Description',
+                    required: false,
+                    limit: 2000,
+                  ),
+                  for (final key in ['regionId', ...categoryKinds.keys])
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: DropdownButtonFormField<int>(
+                        initialValue: selected[key],
+                        decoration: InputDecoration(
+                          labelText: key == 'regionId'
+                              ? 'Region'
+                              : categoryLabels[key],
+                        ),
+                        items: categoryItems(
+                          withPreviousCategory(list, key),
+                          key,
+                        ),
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() => selected[key] = value!),
+                        validator: (value) => value == null ? 'Required' : null,
+                      ),
+                    ),
+                  SwitchListTile(
+                    title: const Text('Public route'),
+                    subtitle: Text(visibility),
+                    value: visibility == 'Public',
+                    onChanged: busy
                         ? null
-                        : () => submit(save: false),
-                    child: const Text('Preview route'),
+                        : (value) => setState(
+                            () => visibility = value ? 'Public' : 'Private',
+                          ),
+                  ),
+                  FilledButton(
+                    onPressed: busy || path == null
+                        ? null
+                        : () => submit(save: true),
+                    child: Text(busy ? 'Please wait…' : 'Save route'),
                   ),
                 ],
               ),
-            if (path != null)
-              Text(
-                '${distance(path!)} · ${((path!['durationSeconds'] as num) / 60).round()} min',
-              ),
-            const SizedBox(height: 16),
-            FormFieldText(name, 'Route name', limit: 100),
-            FormFieldText(region, 'Region', limit: 80),
-            FormFieldText(
-              description,
-              'Description',
-              required: false,
-              limit: 2000,
             ),
-            for (final key in categoryKinds.keys)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: DropdownButtonFormField<int>(
-                  initialValue: selected[key],
-                  decoration: InputDecoration(labelText: categoryLabels[key]),
-                  items: categoryItems(withPreviousCategory(list, key), key),
-                  onChanged: busy
-                      ? null
-                      : (value) => setState(() => selected[key] = value!),
-                  validator: (value) => value == null ? 'Required' : null,
-                ),
-              ),
-            SwitchListTile(
-              title: const Text('Public route'),
-              subtitle: Text(visibility),
-              value: visibility == 'Public',
-              onChanged: busy
-                  ? null
-                  : (value) => setState(
-                      () => visibility = value ? 'Public' : 'Private',
-                    ),
-            ),
-            FilledButton(
-              onPressed: busy || path == null ? null : () => submit(save: true),
-              child: Text(busy ? 'Please wait…' : 'Save route'),
-            ),
-          ],
-        ),
-      ),
       retry: () => setState(() => all = categories(widget.api)),
     ),
   );
