@@ -8,7 +8,7 @@
 *.db
 *.db-*
 .artifacts/
-/reference/
+__pycache__/
 *.apk
 *.exe
 fit-build-*.zip

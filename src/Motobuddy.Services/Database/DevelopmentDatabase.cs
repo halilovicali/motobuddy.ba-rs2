@@ -15,7 +15,7 @@ public static class DevelopmentDatabase
         if (await db.Database.EnsureCreatedAsync(ct))
             return;
 
-        // Phase 1 used EnsureCreated for SQLite, so those databases have no migration history.
+        // SQLite databases created with EnsureCreated have no migration history.
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var hasCommunitySchema = await db.Database.SqlQueryRaw<int>(
             "SELECT COUNT(*) AS Value FROM pragma_table_info('Rides') WHERE name = 'IsHidden'").SingleAsync(ct);

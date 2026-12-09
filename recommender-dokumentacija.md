@@ -1,6 +1,6 @@
 # Sistem preporuke za motobuddy.ba
 
-Odobrena prijava opisuje faktorizaciju matrice pomoću ML.NET-a. Model predviđa interesovanje vozača za javnu rutu. Preporuka za grupnu vožnju koristi predikciju za rutu te vožnje.
+MotoBuddy koristi faktorizaciju matrice pomoću ML.NET-a za predviđanje interesovanja vozača za javne rute. Preporuka za grupnu vožnju koristi predikciju za rutu te vožnje.
 
 ## Evidentiranje i priprema podataka
 
