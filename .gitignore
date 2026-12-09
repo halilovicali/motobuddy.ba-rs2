@@ -12,3 +12,4 @@
 *.apk
 *.exe
 fit-build-*.zip
+*:Zone.Identifier
